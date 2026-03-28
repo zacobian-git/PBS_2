@@ -1,0 +1,41 @@
+<!-- Sidebar Overlay -->
+<div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+
+<!-- Sidebar -->
+<aside class="sidebar" id="sidebar">
+<div class="sidebar-logo">
+  <div class="logo-box" id="sidebarLogoBox">BZ</div>
+  <div>
+    <div class="logo-text" id="sidebarLogoText">My Business</div>
+    <div class="logo-sub">Management</div>
+  </div>
+  <button class="toggle-btn" onclick="toggleSidebar()">◀</button>
+</div>
+
+<nav>
+  <div class="nav-item active" onclick="switchPage('dashboard')"><span class="icon">📊</span><span>Dashboard</span></div>
+  
+  <div class="nav-section">Sales & Invoicing</div>
+  <div class="nav-item" onclick="switchPage('pos')"><span class="icon">🛒</span><span>POS / Quick Sale</span></div>
+  <div class="nav-item" onclick="switchPage('invoices')"><span class="icon">🧾</span><span>Invoices</span></div>
+  <div class="nav-item" onclick="switchPage('payments')"><span class="icon">💳</span><span>Payments</span></div>
+  
+  <div class="nav-section">Inventory</div>
+  <div class="nav-item" onclick="switchPage('products')"><span class="icon">📦</span><span>Products</span></div>
+  <div class="nav-item" onclick="switchPage('inventory')"><span class="icon">📊</span><span>Stock Mgmt</span></div>
+  <div class="nav-item" onclick="switchPage('suppliers')"><span class="icon">🚚</span><span>Suppliers</span></div>
+  
+  <div class="nav-section">Financials</div>
+  <div class="nav-item" onclick="switchPage('expenses')"><span class="icon">💸</span><span>Expenses</span></div>
+  <div class="nav-item" onclick="switchPage('vendors')"><span class="icon">🏢</span><span>Vendors</span></div>
+  
+  <div class="nav-section">Management</div>
+  <div class="nav-item" onclick="switchPage('staff')"><span class="icon">👔</span><span>Staff Management</span></div>
+  <div class="nav-item" onclick="switchPage('attendance')"><span class="icon">📅</span><span>Attendance</span></div>
+  <div class="nav-item" onclick="switchPage('customers')"><span class="icon">👥</span><span>Customers</span></div>
+  <div class="nav-item" onclick="switchPage('reports')"><span class="icon">📈</span><span>Reports</span></div>
+  <div class="nav-item" onclick="switchPage('settings')"><span class="icon">⚙️</span><span>Settings</span></div>
+  <div class="nav-section">Session</div>
+  <div class="nav-item" onclick="logout()" style="color: #e74c3c;"><span class="icon">🚪</span><span>Logout</span></div>
+</nav>
+</aside>

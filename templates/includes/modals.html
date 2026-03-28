@@ -1,0 +1,805 @@
+<!-- Reset Database Modal -->
+<div class="modal" id="resetDatabaseModal">
+<div class="modal-content" style="max-width: 450px;">
+  <div class="modal-header">
+    <h2 class="modal-title">⚠️ Reset Database</h2>
+    <button class="close-btn" onclick="closeModal('resetDatabaseModal')">&times;</button>
+  </div>
+  <div style="padding: 20px;">
+    <p style="color: #e74c3c; font-weight: 600; margin-bottom: 10px;">WARNING: This action will permanently delete all data!</p>
+    <p style="color: #666; font-size: 13px; margin-bottom: 20px;">
+      All invoices, customers, products, and other data will be deleted. The database will be reinitialized with default settings and a default admin user.
+    </p>
+    <div class="form-group">
+      <label>Enter Admin Password to confirm:</label>
+      <input type="password" id="resetAdminPassword" placeholder="Enter your admin password" style="width: 100%;">
+    </div>
+    <div style="display: flex; justify-content: flex-end; gap: 10px; padding-top: 10px;">
+      <button class="btn-secondary" onclick="closeModal('resetDatabaseModal')">Cancel</button>
+      <button class="btn-danger" onclick="confirmResetDatabase()">Reset Database</button>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- Barcode Preview Modal -->
+<div class="modal" id="barcodePreviewModal">
+<div class="modal-content" style="max-width: 400px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Barcode Preview</h2>
+    <button class="close-btn" onclick="closeModal('barcodePreviewModal')">&times;</button>
+  </div>
+  <div id="barcodeContainer" style="text-align: center; padding: 20px;">
+    <img id="barcodeImage" src="" alt="Barcode" style="max-width: 100%;">
+    <p id="barcodeValue" style="margin-top: 10px; font-family: monospace;"></p>
+  </div>
+  <div style="display: flex; justify-content: flex-end; gap: 10px; padding: 0 20px 20px;">
+    <button class="btn-secondary" onclick="window.print()">Print</button>
+    <button class="btn-primary" onclick="closeModal('barcodePreviewModal')">Close</button>
+  </div>
+</div>
+</div>
+
+<!-- Add Product Modal -->
+<div class="modal" id="productModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Add Product</h2>
+    <button class="close-btn" onclick="closeModal('productModal')">&times;</button>
+  </div>
+
+  <div class="form-group">
+    <label>Product Name *</label>
+    <input type="text" id="productName" placeholder="Product name">
+  </div>
+
+  <div class="form-group">
+    <label>Category</label>
+    <input type="text" id="productCategory" placeholder="Category">
+  </div>
+
+  <div class="form-group">
+    <label>Unit *</label>
+    <select id="productUnit">
+      <option value="Pieces">Pieces</option>
+      <option value="Kilogram">Kilogram</option>
+      <option value="Liter">Liter</option>
+      <option value="Box">Box</option>
+      <option value="Bundle">Bundle</option>
+      <option value="Pack">Pack</option>
+    </select>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Selling Price (₹)</label>
+      <input type="number" id="productPrice" placeholder="0" step="0.01">
+    </div>
+    <div class="form-group">
+      <label>Cost Price (₹)</label>
+      <input type="number" id="productCost" placeholder="0" step="0.01">
+    </div>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Initial Stock</label>
+      <input type="number" id="productStock" placeholder="0">
+    </div>
+    <div class="form-group">
+      <label>Min Stock Level</label>
+      <input type="number" id="productMinStock" placeholder="10">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>SKU</label>
+    <input type="text" id="productSKU" placeholder="SKU or barcode">
+    <div style="display: flex; gap: 8px; margin-top: 5px;">
+      <button class="btn-secondary" onclick="previewBarcode('productSKU')">Generate & Preview Barcode</button>
+      <button class="btn-secondary" onclick="startBarcodeScanForSKU('productSKU')">Scan Barcode</button>
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="saveProduct()">Save Product</button>
+    <button class="btn-secondary" onclick="closeModal('productModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Barcode Scanner Modal -->
+<div class="modal" id="barcodeScannerModal">
+<div class="modal-content" style="max-width: 500px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Scan Barcode</h2>
+    <button class="close-btn" onclick="stopBarcodeScanner()">&times;</button>
+  </div>
+  <div style="text-align: center;">
+    <video id="barcodeScannerVideo" style="width:100%; max-height: 360px; border: 1px solid #ddd; border-radius: 8px;" autoplay playsinline muted></video>
+    <p style="font-size: 13px; color: #555; margin-top: 10px;">Point the camera at the barcode. Auto-detects in ~20 seconds.</p>
+    <button class="btn-secondary" onclick="stopBarcodeScanner()">Stop Scan</button>
+  </div>
+</div>
+</div>
+
+<!-- Add Supplier Modal -->
+<div class="modal" id="supplierModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Add Supplier</h2>
+    <button class="close-btn" onclick="closeModal('supplierModal')">&times;</button>
+  </div>
+
+  <div class="form-group">
+    <label>Supplier Name *</label>
+    <input type="text" id="supplierName" placeholder="Supplier name">
+  </div>
+
+  <div class="form-group">
+    <label>Contact Person</label>
+    <input type="text" id="supplierContact" placeholder="Contact person name">
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" id="supplierEmail" placeholder="email@supplier.com">
+    </div>
+    <div class="form-group">
+      <label>Phone</label>
+      <input type="tel" id="supplierPhone" placeholder="+91 98765 43210">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>City</label>
+    <input type="text" id="supplierCity" placeholder="City">
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="saveSupplier()">Save Supplier</button>
+    <button class="btn-secondary" onclick="closeModal('supplierModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Add Vendor Modal -->
+<div class="modal" id="vendorModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title" id="vendorModalTitle">Add Vendor</h2>
+    <button class="close-btn" onclick="closeModal('vendorModal')">&times;</button>
+  </div>
+
+  <div class="form-group">
+    <label>Vendor Name *</label>
+    <input type="text" id="vendorName" placeholder="Business or Person Name">
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Category</label>
+      <div style="display: flex; gap: 5px;">
+        <select id="vendorCategory" style="flex: 1;">
+          <option value="Supplier">Product Supplier</option>
+          <option value="Service Provider">Service Provider</option>
+          <option value="Landlord">Landlord</option>
+          <option value="Utility">Utility Company</option>
+          <option value="Other">Other</option>
+        </select>
+        <button class="btn-secondary" onclick="showAddVendorCategoryModal()" title="Add New Category">+</button>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Contact Person</label>
+      <input type="text" id="vendorContact" placeholder="Name">
+    </div>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" id="vendorEmail" placeholder="email@vendor.com">
+    </div>
+    <div class="form-group">
+      <label>Phone</label>
+      <input type="tel" id="vendorPhone" placeholder="+91 98765 43210">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Address</label>
+    <textarea id="vendorAddress" placeholder="Vendor address" style="height: 60px;"></textarea>
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="saveVendor()">Save Vendor</button>
+    <button class="btn-secondary" onclick="closeModal('vendorModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Add Vendor Category Modal -->
+<div class="modal" id="vendorCategoryModal">
+<div class="modal-content" style="max-width: 400px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Add Vendor Category</h2>
+    <button class="close-btn" onclick="closeModal('vendorCategoryModal')">&times;</button>
+  </div>
+  <div class="form-group">
+    <label>Category Name *</label>
+    <input type="text" id="newVendorCategoryName" placeholder="e.g. Logistics, Consulting">
+  </div>
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="saveVendorCategory()">Add Category</button>
+    <button class="btn-secondary" onclick="closeModal('vendorCategoryModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Add Expense Modal -->
+<div class="modal" id="expenseModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title" id="expenseModalTitle">New Expense</h2>
+    <button class="close-btn" onclick="closeModal('expenseModal')">&times;</button>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Category *</label>
+      <select id="expenseCategory">
+        <option value="Rent">Rent</option>
+        <option value="Utilities">Utilities</option>
+        <option value="Salary">Salary</option>
+        <option value="Inventory">Inventory</option>
+        <option value="Marketing">Marketing</option>
+        <option value="Office Supplies">Office Supplies</option>
+        <option value="Repair & Maintenance">Repair & Maintenance</option>
+        <option value="Other">Other</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Date *</label>
+      <input type="date" id="expenseDate">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Vendor</label>
+    <div style="display: flex; gap: 5px;">
+      <select id="expenseVendor" style="flex: 1;">
+        <option value="">Select Vendor</option>
+      </select>
+      <button class="btn-secondary" onclick="showAddVendorModal()">+</button>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Amount *</label>
+      <input type="number" id="expenseAmount" placeholder="0.00" step="0.01" oninput="calculateExpenseTotal()">
+    </div>
+  </div>
+
+  <div class="form-group" style="background: #f0faf7; padding: 10px; border-radius: 6px; text-align: right;">
+    <span style="font-size: 12px; color: #666;">Total Amount:</span>
+    <span id="expenseTotalPreview" style="font-size: 18px; font-weight: 700; color: #2d8c74; margin-left: 10px;">₹0.00</span>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Payment Method</label>
+      <select id="expenseMethod">
+        <option value="Cash">Cash</option>
+        <option value="UPI">UPI / GPay</option>
+        <option value="Bank Transfer">Bank Transfer</option>
+        <option value="Card">Card</option>
+        <option value="Cheque">Cheque</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Reference No.</label>
+      <input type="text" id="expenseRef" placeholder="Txn ID / Bill No.">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Description</label>
+    <input type="text" id="expenseDesc" placeholder="Brief description">
+  </div>
+
+  <div class="form-group">
+    <label>Notes</label>
+    <textarea id="expenseNotes" placeholder="Additional details..." style="height: 60px;"></textarea>
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="saveExpense()">Save Expense</button>
+    <button class="btn-secondary" onclick="closeModal('expenseModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Stock Movement Modal -->
+<div class="modal" id="stockModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Stock Movement</h2>
+    <button class="close-btn" onclick="closeModal('stockModal')">&times;</button>
+  </div>
+
+  <div class="form-group">
+    <label>Product *</label>
+    <select id="stockProduct">
+      <option value="">Select Product</option>
+    </select>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Type</label>
+      <select id="stockType">
+        <option value="in">Stock In</option>
+        <option value="out">Stock Out</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Quantity</label>
+      <input type="number" id="stockQuantity" placeholder="0" step="0.001">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Reason</label>
+    <input type="text" id="stockReason" placeholder="Stock adjustment reason">
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="saveStockMovement()">Save</button>
+    <button class="btn-secondary" onclick="closeModal('stockModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Add Payment Modal -->
+<div class="modal" id="paymentModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Record Payment</h2>
+    <button class="close-btn" onclick="closeModal('paymentModal')">&times;</button>
+  </div>
+
+  <div class="form-group">
+    <label>Invoice *</label>
+    <select id="paymentInvoice">
+      <option value="">Select Invoice</option>
+    </select>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Amount (₹)</label>
+      <input type="number" id="paymentAmount" placeholder="0" step="0.01">
+    </div>
+    <div class="form-group">
+      <label>Payment Method</label>
+      <select id="paymentMethod">
+        <option value="Cash">Cash</option>
+        <option value="Cheque">Cheque</option>
+        <option value="Online">Online Transfer</option>
+        <option value="Card">Card</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Reference Number</label>
+    <input type="text" id="paymentRef" placeholder="Cheque/Transaction number">
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="savePayment()">Save Payment</button>
+    <button class="btn-secondary" onclick="closeModal('paymentModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Add Staff Modal -->
+<div class="modal" id="staffModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title" id="staffModalTitle">Add Staff Member</h2>
+    <button class="close-btn" onclick="closeModal('staffModal')">&times;</button>
+  </div>
+
+  <input type="hidden" id="staffId">
+
+  <div class="form-group">
+    <label>Full Name *</label>
+    <input type="text" id="staffName" placeholder="Employee full name">
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Designation</label>
+      <input type="text" id="staffDesignation" placeholder="e.g. Sales Associate">
+    </div>
+    <div class="form-group">
+      <label>Department</label>
+      <input type="text" id="staffDepartment" placeholder="e.g. Sales, Admin">
+    </div>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Salary (Monthly ₹)</label>
+      <input type="number" id="staffSalary" placeholder="0.00" step="0.01">
+    </div>
+    <div class="form-group">
+      <label>Joining Date</label>
+      <input type="date" id="staffJoiningDate">
+    </div>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" id="staffEmail" placeholder="employee@email.com">
+    </div>
+    <div class="form-group">
+      <label>Phone</label>
+      <input type="tel" id="staffPhone" placeholder="+91 98765 43210">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Address</label>
+    <textarea id="staffAddress" placeholder="Home address" style="height: 60px;"></textarea>
+  </div>
+
+  <div class="form-group">
+    <label>Notes</label>
+    <input type="text" id="staffNotes" placeholder="Additional info">
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="saveStaff()">Save Staff Member</button>
+    <button class="btn-secondary" onclick="closeModal('staffModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Add Customer Modal -->
+<div class="modal" id="customerModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Add Customer</h2>
+    <button class="close-btn" onclick="closeModal('customerModal')">&times;</button>
+  </div>
+
+  <div class="form-group">
+    <label>Name *</label>
+    <input type="text" id="customerName" placeholder="Customer name">
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" id="customerEmail" placeholder="customer@email.com">
+    </div>
+    <div class="form-group">
+      <label>Phone</label>
+      <input type="tel" id="customerPhone" placeholder="+91 98765 43210">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>City</label>
+    <input type="text" id="customerCity" placeholder="City">
+  </div>
+
+  <div class="form-group">
+    <label>Address</label>
+    <textarea id="customerAddress" placeholder="Customer address" style="resize: none; height: 80px;"></textarea>
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="saveCustomer()">Save Customer</button>
+    <button class="btn-secondary" onclick="closeModal('customerModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- ========== ADVANCED MODALS ========== -->
+
+<!-- Invoice Preview Modal -->
+<div class="modal" id="invoicePreviewModal">
+<div class="modal-content" style="max-width: 700px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Invoice Preview</h2>
+    <button class="close-btn" onclick="closeModal('invoicePreviewModal')">&times;</button>
+  </div>
+  
+  <div id="invoicePreviewContent" style="background: white; padding: 30px; border: 1px solid #ddd; border-radius: 6px; margin-bottom: 20px; font-family: 'Courier New', monospace; font-size: 12px;">
+    <!-- Invoice preview will be rendered here -->
+  </div>
+  
+  <div style="display: flex; gap: 10px; justify-content: flex-end;">
+    <button class="btn-secondary" onclick="printInvoice()">🖨️ Print</button>
+    <button class="btn-success" id="saveInvoiceBtn" onclick="saveInvoiceFromPreview()">💾 Save Invoice</button>
+    <button class="btn-secondary" onclick="closeModal('invoicePreviewModal')">Close</button>
+  </div>
+</div>
+</div>
+
+<!-- Edit Product Modal -->
+<div class="modal" id="editProductModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Edit Product</h2>
+    <button class="close-btn" onclick="closeModal('editProductModal')">&times;</button>
+  </div>
+
+  <input type="hidden" id="editProductId">
+  
+  <div class="form-group">
+    <label>Product Name *</label>
+    <input type="text" id="editProductName" placeholder="Product name">
+  </div>
+
+  <div class="form-group">
+    <label>Category</label>
+    <input type="text" id="editProductCategory" placeholder="Category">
+  </div>
+
+  <div class="form-group">
+    <label>Unit *</label>
+    <select id="editProductUnit">
+      <option value="Pieces">Pieces</option>
+      <option value="Kilogram">Kilogram</option>
+      <option value="Liter">Liter</option>
+      <option value="Box">Box</option>
+      <option value="Bundle">Bundle</option>
+      <option value="Pack">Pack</option>
+    </select>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Selling Price (₹)</label>
+      <input type="number" id="editProductPrice" placeholder="0" step="0.01">
+    </div>
+    <div class="form-group">
+      <label>Cost Price (₹)</label>
+      <input type="number" id="editProductCost" placeholder="0" step="0.01">
+    </div>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Current Stock</label>
+      <input type="number" id="editProductStock" placeholder="0">
+    </div>
+    <div class="form-group">
+      <label>Min Stock Level</label>
+      <input type="number" id="editProductMinStock" placeholder="10">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>SKU</label>
+    <input type="text" id="editProductSKU" placeholder="SKU or barcode">
+    <div style="display: flex; gap: 8px; margin-top: 5px;">
+      <button class="btn-secondary" onclick="previewBarcode('editProductSKU')">Generate & Preview Barcode</button>
+      <button class="btn-secondary" onclick="startBarcodeScanForSKU('editProductSKU')">Scan Barcode</button>
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="updateProduct()">Update Product</button>
+    <button class="btn-danger" onclick="deleteProductWithConfirm()">Delete Product</button>
+    <button class="btn-secondary" onclick="closeModal('editProductModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Edit Customer Modal -->
+<div class="modal" id="editCustomerModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Edit Customer</h2>
+    <button class="close-btn" onclick="closeModal('editCustomerModal')">&times;</button>
+  </div>
+
+  <input type="hidden" id="editCustomerId">
+
+  <div class="form-group">
+    <label>Name *</label>
+    <input type="text" id="editCustomerName" placeholder="Customer name">
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" id="editCustomerEmail" placeholder="customer@email.com">
+    </div>
+    <div class="form-group">
+      <label>Phone</label>
+      <input type="tel" id="editCustomerPhone" placeholder="+91 98765 43210">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>City</label>
+    <input type="text" id="editCustomerCity" placeholder="City">
+  </div>
+
+  <div class="form-group">
+    <label>Address</label>
+    <textarea id="editCustomerAddress" placeholder="Customer address" style="resize: none; height: 80px;"></textarea>
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="updateCustomer()">Update Customer</button>
+    <button class="btn-danger" onclick="deleteCustomerWithConfirm()">Delete Customer</button>
+    <button class="btn-secondary" onclick="closeModal('editCustomerModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Edit User Modal -->
+<div class="modal" id="editUserModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Edit User</h2>
+    <button class="close-btn" onclick="closeModal('editUserModal')">&times;</button>
+  </div>
+
+  <input type="hidden" id="editUserId">
+
+  <div class="form-group">
+    <label>Username *</label>
+    <input type="text" id="editUserUsername" placeholder="Username">
+  </div>
+
+  <div class="form-group">
+    <label>Full Name *</label>
+    <input type="text" id="editUserFullName" placeholder="Full Name">
+  </div>
+
+  <div class="form-group">
+    <label>Email *</label>
+    <input type="email" id="editUserEmail" placeholder="user@example.com">
+  </div>
+
+  <div class="form-group">
+    <label>Role *</label>
+    <select id="editUserRole"></select>
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="updateUser()">Update User</button>
+    <button class="btn-danger" onclick="deleteUserWithConfirm()">Delete User</button>
+    <button class="btn-secondary" onclick="closeModal('editUserModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Change Password Modal -->
+<div class="modal" id="changePasswordModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Change Password</h2>
+    <button class="close-btn" onclick="closeModal('changePasswordModal')">&times;</button>
+  </div>
+
+  <input type="hidden" id="changePasswordUserId">
+
+  <div class="form-group">
+    <label>New Password *</label>
+    <input type="password" id="newUserPassword" placeholder="Enter new password">
+  </div>
+
+  <div class="form-group">
+    <label>Confirm Password *</label>
+    <input type="password" id="confirmUserPassword" placeholder="Confirm new password">
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="updateUserPassword()">Change Password</button>
+    <button class="btn-secondary" onclick="closeModal('changePasswordModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Edit Supplier Modal -->
+<div class="modal" id="editSupplierModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Edit Supplier</h2>
+    <button class="close-btn" onclick="closeModal('editSupplierModal')">&times;</button>
+  </div>
+
+  <input type="hidden" id="editSupplierId">
+
+  <div class="form-group">
+    <label>Supplier Name *</label>
+    <input type="text" id="editSupplierName" placeholder="Supplier name">
+  </div>
+
+  <div class="form-group">
+    <label>Contact Person</label>
+    <input type="text" id="editSupplierContact" placeholder="Contact person name">
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" id="editSupplierEmail" placeholder="email@supplier.com">
+    </div>
+    <div class="form-group">
+      <label>Phone</label>
+      <input type="tel" id="editSupplierPhone" placeholder="+91 98765 43210">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>City</label>
+    <input type="text" id="editSupplierCity" placeholder="City">
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="updateSupplier()">Update Supplier</button>
+    <button class="btn-danger" onclick="deleteSupplierWithConfirm()">Delete Supplier</button>
+    <button class="btn-secondary" onclick="closeModal('editSupplierModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Edit Stock Movement Modal -->
+<div class="modal" id="editStockModal">
+<div class="modal-content">
+  <div class="modal-header">
+    <h2 class="modal-title">Edit Stock Movement</h2>
+    <button class="close-btn" onclick="closeModal('editStockModal')">&times;</button>
+  </div>
+
+  <input type="hidden" id="editStockId">
+
+  <div class="form-group">
+    <label>Product *</label>
+    <select id="editStockProduct">
+      <option value="">Select Product</option>
+    </select>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Type</label>
+      <select id="editStockType">
+        <option value="in">Stock In</option>
+        <option value="out">Stock Out</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Quantity</label>
+      <input type="number" id="editStockQuantity" placeholder="0" step="0.001">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Reason</label>
+    <input type="text" id="editStockReason" placeholder="Stock adjustment reason">
+  </div>
+
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="updateStockMovement()">Update</button>
+    <button class="btn-danger" onclick="deleteStockMovementWithConfirm()">Delete</button>
+    <button class="btn-secondary" onclick="closeModal('editStockModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<script src="../static/js/pbs.js"></script>

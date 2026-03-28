@@ -1,0 +1,112 @@
+<!-- Create Invoice Page -->
+  <div class="page" id="create">
+    <div class="page-header" style="background: white; padding: 20px; border-radius: 12px; margin-bottom: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.05);">
+        <div>
+            <h1 class="page-title" style="margin-bottom: 5px;">Create New Invoice</h1>
+            <p style="font-size: 13px; color: #888;">Generate a professional invoice for your customers</p>
+        </div>
+        <div style="display: flex; gap: 10px;">
+            <button class="btn-primary" onclick="saveCreatedInvoice()" style="padding: 10px 25px;">
+                <span style="margin-right: 8px;">💾</span> Save Invoice
+            </button>
+            <button class="btn-secondary" onclick="switchPage('invoices')" style="padding: 10px 20px;">
+                Cancel
+            </button>
+        </div>
+    </div>
+
+    <div class="grid-2" style="grid-template-columns: 1fr 350px; gap: 20px; align-items: start;">
+        <div class="card" style="padding: 25px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.05);">
+            <div class="grid-3" style="gap: 20px;">
+                <div class="form-group">
+                    <label style="font-weight: 700; color: #2c3e3a;">CUSTOMER</label>
+                    <select id="invoiceCustomer" class="form-control" onchange="updateCustomerDetails()" style="height: 42px; border: 1px solid #e0e0e0; font-size: 14px;"></select>
+                </div>
+                <div class="form-group">
+                    <label style="font-weight: 700; color: #2c3e3a;">INVOICE DATE</label>
+                    <input type="date" id="invoiceDate" class="form-control" style="height: 42px; border: 1px solid #e0e0e0;">
+                </div>
+                <div class="form-group">
+                    <label style="font-weight: 700; color: #2c3e3a;">DUE DATE</label>
+                    <input type="date" id="invoiceDueDate" class="form-control" style="height: 42px; border: 1px solid #e0e0e0;">
+                </div>
+            </div>
+
+            <div id="customerDetails" style="margin-top: 15px; padding: 15px; background: #f8faf9; border-left: 4px solid #3bb89e; border-radius: 0 8px 8px 0; display: none; font-size: 13px; line-height: 1.6;">
+                <!-- Customer details will be shown here -->
+            </div>
+
+            <div style="margin-top: 30px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                    <h3 style="font-size: 16px; font-weight: 700; color: #2c3e3a; text-transform: uppercase; letter-spacing: 0.5px;">Invoice Items</h3>
+                    <button class="btn-secondary btn-small" onclick="addInvoiceItem()" style="background: #eef2f1; color: #2d8c74; border: 1px solid #d1dbd8; font-weight: 600;">
+                        + ADD ITEM
+                    </button>
+                </div>
+                
+                <table class="table" style="border: none; margin-bottom: 0;">
+                    <thead>
+                        <tr style="background: #f8faf9;">
+                            <th style="border: none; padding: 12px;">Product / Service</th>
+                            <th style="border: none; padding: 12px; width: 120px;">Category</th>
+                            <th style="border: none; padding: 12px; width: 90px; text-align: center;">Qty</th>
+                            <th style="border: none; padding: 12px; width: 110px; text-align: right;">Price</th>
+                            <th style="border: none; padding: 12px; width: 120px; text-align: right;">Total</th>
+                            <th style="border: none; padding: 12px; width: 45px;"></th>
+                        </tr>
+                    </thead>
+                    <tbody id="invoiceItems">
+                        <!-- items will be added here -->
+                    </tbody>
+                </table>
+            </div>
+
+            <div style="margin-top: 25px; border-top: 1px solid #f0f0f0; padding-top: 20px;">
+                <div class="form-group">
+                    <label style="font-weight: 700; color: #2c3e3a; font-size: 12px;">NOTES / TERMS & CONDITIONS</label>
+                    <textarea id="invoiceNotes" class="form-control" style="height: 80px; resize: none; border: 1px solid #e0e0e0; font-size: 13px;" placeholder="Default terms: Thank you for your business!, Vist again"></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="card" style="padding: 25px; border-radius: 12px; background: #fff; box-shadow: 0 4px 20px rgba(0,0,0,0.08); position: sticky; top: 20px;">
+            <h3 style="font-size: 14px; font-weight: 700; color: #2c3e3a; margin-bottom: 20px; text-transform: uppercase; border-bottom: 1px solid #f0f0f0; padding-bottom: 10px;">Summary</h3>
+            
+            <div style="display: flex; flex-direction: column; gap: 12px;">
+                <div style="display: flex; justify-content: space-between; font-size: 14px; color: #666;">
+                    <span>Subtotal</span>
+                    <span id="invoiceSubtotal" style="font-weight: 600; color: #333;">₹0.00</span>
+                </div>
+                <div style="display: flex; justify-content: space-between; font-size: 14px; color: #666; align-items: center;">
+                    <span>Discount (%)</span>
+                    <input type="number" id="invoiceDiscount" value="0" min="0" max="100" style="width: 70px; padding: 5px; border: 1px solid #ddd; border-radius: 6px; text-align: right; font-weight: 600;" oninput="updateInvoiceTotals()">
+                </div>
+                <div style="display: flex; justify-content: space-between; font-size: 14px; color: #666; align-items: center;">
+                    <span>Tax (%)</span>
+                    <input type="number" id="invoiceTax" value="0" min="0" max="100" style="width: 70px; padding: 5px; border: 1px solid #ddd; border-radius: 6px; text-align: right; font-weight: 600;" oninput="updateInvoiceTotals()">
+                </div>
+                <div style="display: flex; justify-content: space-between; font-size: 14px; color: #666;">
+                    <span>Tax Amount</span>
+                    <span id="invoiceTaxAmount" style="font-weight: 600; color: #333;">₹0.00</span>
+                </div>
+                <div style="margin-top: 10px; padding-top: 15px; border-top: 2px dashed #e0e0e0;">
+                    <div style="display: flex; justify-content: space-between; font-weight: 800; font-size: 20px; color: #2d8c74;">
+                        <span>TOTAL</span>
+                        <span id="invoiceTotal">₹0.00</span>
+                    </div>
+                </div>
+
+                <div style="margin-top: 20px; background: #f0faf7; padding: 15px; border-radius: 10px;">
+                    <div style="display: flex; justify-content: space-between; font-size: 13px; color: #2d8c74; font-weight: 700; margin-bottom: 10px;">
+                        <span>INITIAL PAYMENT</span>
+                        <input type="number" id="invoiceInitialPayment" value="0" min="0" style="width: 100px; padding: 5px; border: 1px solid #3bb89e; border-radius: 6px; text-align: right; background: white;" oninput="updateInvoiceTotals()">
+                    </div>
+                    <div style="display: flex; justify-content: space-between; font-weight: 800; font-size: 16px; color: #e74c3c; border-top: 1px solid rgba(59, 184, 158, 0.2); padding-top: 10px;">
+                        <span>BALANCE</span>
+                        <span id="invoiceBalance">₹0.00</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+  </div>

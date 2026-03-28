@@ -1,0 +1,30 @@
+<!-- Payments -->
+  <div class="page" id="payments">
+    <div class="page-header">
+      <h1 class="page-title">Payments</h1>
+      <button class="btn-primary" onclick="showAddPaymentModal()">+ Record Payment</button>
+    </div>
+
+    <div class="filter-group" style="padding: 0 20px 12px;">
+      <input type="text" id="paymentSearch" class="search-box" placeholder="Search payments..." oninput="loadPaymentsPage()">
+    </div>
+
+    <div style="background: white; border-radius: 10px; border: 1px solid #e0e0e0; overflow: hidden;">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Payment ID</th>
+            <th>Invoice</th>
+            <th>Amount Paid</th>
+            <th>Current Balance</th>
+            <th>Method</th>
+            <th>Date</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="paymentsTable">
+          <tr><td colspan="7" style="text-align: center; padding: 30px;">No payments</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>

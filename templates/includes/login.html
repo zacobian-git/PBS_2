@@ -1,0 +1,25 @@
+<!-- Login Page -->
+<div id="loginPage">
+  <div class="login-card">
+    <div class="login-logo">PB</div>
+    <div class="login-header">
+      <h2>Prakash Business</h2>
+      <p>Advanced Management System</p>
+    </div>
+    <div class="error-msg" id="loginErrorMsg"></div>
+    <form id="loginForm" onsubmit="handleLogin(event)">
+      <div class="login-input-group">
+        <label for="username">Username</label>
+        <input type="text" id="username" placeholder="Enter username" required autocomplete="username">
+      </div>
+      <div class="login-input-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" placeholder="Enter password" required autocomplete="current-password">
+      </div>
+      <button type="submit" class="login-btn" id="loginBtn">Login to System</button>
+    </form>
+    <div class="login-footer">
+      <p>&copy; 2024 Prakash Business System</p>
+    </div>
+  </div>
+</div>

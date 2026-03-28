@@ -1,0 +1,38 @@
+<!-- Inventory / Stock Management -->
+  <div class="page" id="inventory">
+    <div class="page-header">
+      <h1 class="page-title">Stock Management</h1>
+      <button class="btn-primary" onclick="showStockMovementModal()">+ Stock Movement</button>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">Inventory Summary</div>
+        <div id="inventorySummary" style="font-size: 13px;">Loading...</div>
+      </div>
+      <div class="card">
+        <div class="card-title">Recent Stock Movements</div>
+        <div id="stockMovementsList" style="font-size: 13px;">Loading...</div>
+      </div>
+    </div>
+
+    <div style="margin-top: 20px;">
+      <div class="card">
+        <div class="card-title">Stock Levels</div>
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Product</th>
+              <th>Current Stock</th>
+              <th>Min Level</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="stockTable">
+            <tr><td colspan="5" style="text-align: center; padding: 20px;">No products</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>

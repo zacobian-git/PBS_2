@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#3bb89e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="BizManager">
+<link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='images/icon-192.svg') }}">
+<title>Business Management System</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body data-initial-page="{{ initial_page }}">
+{% include 'includes/login.html' %}
+{% include 'includes/sidebar.html' %}
+
+<div class="main">
+<div class="titlebar">
+  <button class="hamburger" onclick="toggleSidebar()">☰</button>
+  <span class="win-btn win-close"></span>
+  <span class="win-btn win-min"></span>
+  <span class="win-btn win-max"></span>
+  <span style="margin-left: 8px;">Business Management System - Complete Suite</span>
+</div>
+
+<div class="content">
+  <div class="success-msg" id="successMsg"></div>
+  <div class="error-msg" id="errorMsg"></div>
+
+  {% include 'pages/dashboard.html' %}
+  {% include 'pages/pos.html' %}
+  {% include 'pages/products.html' %}
+  {% include 'pages/inventory.html' %}
+  {% include 'pages/suppliers.html' %}
+  {% include 'pages/invoices.html' %}
+  {% include 'pages/payments.html' %}
+  {% include 'pages/vendors.html' %}
+  {% include 'pages/expenses.html' %}
+  {% include 'pages/staff.html' %}
+  {% include 'pages/attendance.html' %}
+  {% include 'pages/customers.html' %}
+  {% include 'pages/create.html' %}
+  {% include 'pages/reports.html' %}
+  {% include 'pages/settings.html' %}
+</div>
+</div>
+
+{% include 'includes/bottom_nav.html' %}
+
+{% include 'includes/modals.html' %}
+
+<script>
+window.APP_CONFIG = {
+  initialPage: {{ initial_page|tojson }},
+  pageRoutes: {{ page_routes|tojson }}
+};
+</script>
+<script src="{{ url_for('static', filename='js/pbs.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!-- Dashboard -->
+  <div class="page active" id="dashboard">
+    <div class="page-header">
+      <h1 class="page-title">Dashboard</h1>
+      <button class="btn-primary" onclick="switchPage('pos')">+ Quick Sale (POS)</button>
+    </div>
+
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="stat-icon">📄</div>
+        <div class="stat-label">Total Invoices</div>
+        <div class="stat-value" id="dashInvoices">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">💰</div>
+        <div class="stat-label">Total Revenue (30d)</div>
+        <div class="stat-value" id="dashRevenue">₹0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">🛍️</div>
+        <div class="stat-label">Sales Count (30d)</div>
+        <div class="stat-value" id="dashSalesCount">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">📦</div>
+        <div class="stat-label">Total Products</div>
+        <div class="stat-value" id="dashProducts">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">🏪</div>
+        <div class="stat-label">Inventory Value</div>
+        <div class="stat-value" id="dashInventory">₹0</div>
+      </div>
+      <div class="stat-card" style="border-color: #fbd9d5; background: #fffcfc;">
+        <div class="stat-icon">💸</div>
+        <div class="stat-label">Total Expenses (30d)</div>
+        <div class="stat-value" id="dashExpenses" style="color: #e74c3c;">₹0</div>
+      </div>
+      <div class="stat-card stat-profit">
+        <div class="stat-icon">📈</div>
+        <div class="stat-label">Profit (30d)</div>
+        <div class="stat-value" id="dashProfit">₹0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">👥</div>
+        <div class="stat-label">Total Customers</div>
+        <div class="stat-value" id="dashCustomers">0</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">Low Stock Items</div>
+        <div id="lowStockList" class="low-stock-wrap">Loading...</div>
+      </div>
+      <div class="card">
+        <div class="card-title">Revenue Chart (30 Days)</div>
+        <canvas id="revenueChart" style="max-height: 250px;"></canvas>
+      </div>
+    </div>
+  </div>

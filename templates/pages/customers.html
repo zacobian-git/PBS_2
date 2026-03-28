@@ -1,0 +1,28 @@
+<!-- Customers -->
+  <div class="page" id="customers">
+    <div class="page-header">
+      <h1 class="page-title">Customers</h1>
+      <button class="btn-primary" onclick="showAddCustomerModal()">+ Add Customer</button>
+    </div>
+
+    <div class="filter-group" style="padding: 0 20px 12px;">
+      <input type="text" id="customerSearch" class="search-box" placeholder="Search customers..." oninput="loadCustomersPage()">
+    </div>
+
+    <div style="background: white; border-radius: 10px; border: 1px solid #e0e0e0; overflow: hidden;">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Email</th>
+            <th>Phone</th>
+            <th>City</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="customersTable">
+          <tr><td colspan="5" style="text-align: center; padding: 30px;">No customers</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>

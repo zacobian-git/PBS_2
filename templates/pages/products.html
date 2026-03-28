@@ -1,0 +1,32 @@
+<!-- Products -->
+  <div class="page" id="products">
+    <div class="page-header">
+      <h1 class="page-title">Products</h1>
+      <button class="btn-primary" onclick="showAddProductModal()">+ Add Product</button>
+    </div>
+
+    <div class="filter-group" style="padding: 0 20px 12px;">
+      <input type="text" id="productSearch" class="search-box" placeholder="Search products..." oninput="loadProductsPage()">
+    </div>
+
+    <div style="background: white; border-radius: 10px; border: 1px solid #e0e0e0; overflow: hidden;">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Product Name</th>
+            <th>Category</th>
+            <th>Unit</th>
+            <th>Cost Price</th>
+            <th>Price</th>
+            <th>Stock</th>
+            <th>Min Stock</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="productsTable">
+          <tr><td colspan="8" style="text-align: center; padding: 30px;">No products yet</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>

@@ -1,0 +1,38 @@
+<!-- Reports -->
+  <div class="page" id="reports">
+    <div class="page-header">
+      <h1 class="page-title">Reports & Analytics</h1>
+    </div>
+
+    <div class="tab-buttons">
+      <button class="tab-btn active" onclick="showReportTab('sales')">Sales Report</button>
+      <button class="tab-btn" onclick="showReportTab('inventory')">Inventory Report</button>
+    </div>
+
+    <div id="salesReportTab" class="report-tab active">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Daily Sales</div>
+          <canvas id="dailySalesChart" style="max-height: 300px;"></canvas>
+        </div>
+        <div class="card">
+          <div class="card-title">Sales Summary</div>
+          <div id="salesSummary" style="font-size: 13px;">Loading...</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="inventoryReportTab" class="report-tab" style="display: none;">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Inventory Value</div>
+          <div style="font-size: 24px; font-weight: 700; color: #3bb89e; margin: 20px 0;" id="totalInvValue">₹0</div>
+          <div style="font-size: 13px; color: #888;">Calculated at current prices</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Stock Status</div>
+          <div id="inventoryStatus" style="font-size: 13px;">Loading...</div>
+        </div>
+      </div>
+    </div>
+  </div>

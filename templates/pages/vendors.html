@@ -1,0 +1,28 @@
+<!-- Vendors -->
+  <div class="page" id="vendors">
+    <div class="page-header">
+      <h1 class="page-title">Vendors</h1>
+      <button class="btn-primary" onclick="showAddVendorModal()">+ Add Vendor</button>
+    </div>
+
+    <div class="filter-group" style="padding: 0 20px 12px;">
+      <input type="text" id="vendorSearch" class="search-box" placeholder="Search vendors..." oninput="loadVendorsPage()">
+    </div>
+
+    <div class="card">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Vendor Name</th>
+            <th>Contact Person</th>
+            <th>Category</th>
+            <th>Email / Phone</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="vendorsTable">
+          <tr><td colspan="5" style="text-align: center; padding: 20px;">No vendors yet</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
