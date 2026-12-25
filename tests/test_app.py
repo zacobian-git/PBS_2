@@ -9,7 +9,9 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import sales  # noqa: E402
+import psycopg  # noqa: E402
+
+from app import backup, sales  # noqa: E402
 from app.database import get_db_path, init_database  # noqa: E402
 from app.main import create_app  # noqa: E402
 
@@ -420,6 +422,67 @@ class StoreTest(AppTest):
         self.assertEqual(cashier.post(f'/api/khata/{ram}/payments', json={'amount': 40}).json['due'], 60)
         self.refused(403, 'POST', '/api/old-dues', client=cashier, customerId=ram, amount=5)
         self.refused(403, 'POST', '/api/returns', client=cashier, invoiceId='x')
+
+
+class BackupTest(AppTest):
+    """Needs a throwaway Postgres: PBS_TEST_POSTGRES=postgresql://user:password@localhost/db"""
+
+    def setUp(self):
+        super().setUp()
+        self.url = os.environ.get('PBS_TEST_POSTGRES')
+        if self.url and self._testMethodName != 'test_admin_only_and_bad_settings':
+            with psycopg.connect(self.url) as conn:
+                conn.execute('DROP SCHEMA IF EXISTS pbs_backup CASCADE')
+
+    def test_admin_only_and_bad_settings(self):
+        manager = self.login_as('manager')
+        self.refused(403, 'GET', '/api/backup', client=manager)
+        self.refused(403, 'PUT', '/api/backup/connection', client=manager, url='')
+        put = lambda status, url: self.refused(status, 'PUT', '/api/backup/connection', url=url)
+        put(400, 'mysql://a:b@c/d')
+        put(400, 'postgresql://postgres:[YOUR-PASSWORD]@host/postgres')
+        put(502, 'postgresql://a:secret-word@127.0.0.1:1/d')
+        self.refused(400, 'POST', '/api/backup/copies', x=1)
+        self.assertFalse(self.ok('GET', '/api/backup')['configured'])
+        self.assertFalse(backup.is_due())
+
+    @unittest.skipUnless(os.environ.get('PBS_TEST_POSTGRES'), 'PBS_TEST_POSTGRES is not set')
+    def test_backup_and_restore(self):
+        rice = self.product()
+        self.sell(rice, 2)
+        status = self.ok('PUT', '/api/backup/connection', url=self.url)
+        self.assertTrue(status['configured'] and status['lastSuccess'])
+        self.assertFalse(backup.is_due())
+        self.assertNotIn(psycopg.conninfo.conninfo_to_dict(self.url)['password'], str(self.ok('GET', '/api/backup')))
+        copy = self.ok('GET', '/api/backup/copies')[0]
+        self.assertEqual((copy['products'], copy['invoices']), (1, 1))
+
+        self.sell(rice, 5)
+        url = f"/api/backup/copies/{copy['id']}/restore"
+        self.refused(403, 'POST', url, adminPassword='wrong')
+        self.assertEqual(self.stock(rice), 3)
+        self.ok('POST', url, adminPassword=PASSWORD)
+        self.assertEqual((self.stock(rice), len(self.ok('GET', '/api/invoices'))), (8, 1))
+        saved = [f for f in os.listdir(os.environ['PBS_DATA_DIR']) if f.startswith('before-restore')]
+        with sqlite3.connect(os.path.join(os.environ['PBS_DATA_DIR'], saved[0])) as db:
+            self.assertEqual(db.execute('SELECT stock FROM Products').fetchone()[0], 3)
+
+    @unittest.skipUnless(os.environ.get('PBS_TEST_POSTGRES'), 'PBS_TEST_POSTGRES is not set')
+    def test_daily_retention_and_damage(self):
+        self.ok('PUT', '/api/backup/connection', url=self.url)
+        backup._save(lastSuccess='2026-01-01T10:00:00+00:00')
+        self.assertTrue(backup.is_due())
+        with psycopg.connect(self.url) as conn:
+            conn.execute("""
+                INSERT INTO pbs_backup.backups (created_at, products, customers, invoices, size, sha256, data)
+                SELECT TIMESTAMPTZ '2025-01-01' + n * INTERVAL '1 day', 0, 0, 0, 1, 'bad', 'x'
+                FROM generate_series(0, 89) n
+            """)
+        self.ok('POST', '/api/backup/copies', x=1)
+        copies = self.ok('GET', '/api/backup/copies')
+        self.assertEqual(len(copies), 30 + 2)  # end of January and February stay too
+        self.refused(400, 'POST', f"/api/backup/copies/{copies[1]['id']}/restore", adminPassword=PASSWORD)
+        self.refused(404, 'POST', '/api/backup/copies/999999/restore', adminPassword=PASSWORD)
 
 
 class MigrationTest(unittest.TestCase):

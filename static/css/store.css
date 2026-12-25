@@ -47,6 +47,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .return-qty { width: 80px; padding: 6px; border: 1px solid #ddd; border-radius: 6px; }
 .return-restock { width: 18px; height: 18px; }
 
+/* ---------- Online backup ---------- */
+.backup-card { margin-bottom: 30px; padding: 20px; border-radius: 8px; border: 1px solid #cfe9e1; background: #fbfefd; }
+.backup-card h4 { font-size: 15px; margin-bottom: 12px; color: #2c3e3a; }
+.backup-row { background: #f6faf8; margin-bottom: 6px; }
+.backup-warning { background: #fdf0ef; color: #7c2d25; border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; cursor: pointer; }
+
 /* Fields that open when needed */
 .reveal { display: none; }
 .reveal.open { display: block; animation: softIn 0.25s ease-out; }

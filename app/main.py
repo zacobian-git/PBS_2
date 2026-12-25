@@ -34,7 +34,7 @@ try:
         init_database,
         reset_database as reset_all_data,
     )
-    from . import sales
+    from . import backup, sales
     from .errors import BusinessError
     from .security import check_new_password, init_security, password_matches, public_user, set_password
 except ImportError:
@@ -47,6 +47,7 @@ except ImportError:
         init_database,
         reset_database as reset_all_data,
     )
+    import backup
     import sales
     from errors import BusinessError
     from security import check_new_password, init_security, password_matches, public_user, set_password
@@ -1777,12 +1778,40 @@ def create_app():
             'defaultPassword': 'admin123'
         })
 
+    # ==================== ONLINE BACKUP ====================
+    @app.route('/api/backup', methods=['GET'])
+    def backup_status():
+        return jsonify(backup.status())
+
+    @app.route('/api/backup/connection', methods=['PUT'])
+    def backup_connection():
+        backup.connect(request.get_json().get('url'))
+        return jsonify({'success': True, **backup.status()})
+
+    @app.route('/api/backup/copies', methods=['GET'])
+    def list_backups():
+        return jsonify(backup.list_backups())
+
+    @app.route('/api/backup/copies', methods=['POST'])
+    def run_backup():
+        backup.run()
+        return jsonify({'success': True, **backup.status()})
+
+    @app.route('/api/backup/copies/<int:backup_id>/restore', methods=['POST'])
+    def restore_backup(backup_id):
+        """Replaces all data, so the admin must type their password again."""
+        if not password_matches(g.user['password'], request.get_json().get('adminPassword')):
+            raise BusinessError('Invalid admin password', 403)
+        backup.restore(backup_id)
+        return jsonify({'success': True})
+
     return app
 
 
 def run_server():
     """Start unified Flask backend and frontend server."""
     app = create_app()
+    backup.start_daily()
     app.run(debug=False, host=APP_HOST, port=ACTUAL_PORT, use_reloader=False)
 
 

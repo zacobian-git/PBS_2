@@ -999,3 +999,23 @@
   </div>
 </div>
 </div>
+
+<!-- Restore Backup Modal -->
+<div class="modal" id="restoreModal">
+<div class="modal-content" style="max-width: 460px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Restore Backup</h2>
+    <button class="close-btn" onclick="closeModal('restoreModal')">&times;</button>
+  </div>
+  <p id="restoreInfo" class="info-strip"></p>
+  <p class="hint">All data on this computer is replaced by this backup. A copy of the current data is kept in the data folder. You will log in again with the username and password from the backup.</p>
+  <div class="form-group">
+    <label>Your admin password</label>
+    <input type="password" id="restorePassword" autocomplete="current-password">
+  </div>
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-danger" onclick="restoreBackup()">Restore</button>
+    <button class="btn-secondary" onclick="closeModal('restoreModal')">Cancel</button>
+  </div>
+</div>
+</div>

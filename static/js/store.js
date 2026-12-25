@@ -426,3 +426,119 @@ function saveReturn() {
     showMessage(refund > 0 ? `✓ Return done. Give back ${rupees(refund)}` : '✓ Return done. Nothing to give back');
   });
 }
+
+// ============ ONLINE BACKUP (admin only) ============
+let restoreId = null;
+
+function backupTime(value) {
+  return new Date(value).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function sendBackupRequest(method, path, data) {
+  return apiFetch(`${API_URL}/backup${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data || {})
+  }).then(r => r.json());
+}
+
+// Warn on the dashboard when no backup went through for two days
+async function checkBackup() {
+  const warning = document.getElementById('backupWarning');
+  warning.style.display = 'none';
+  if (currentUser?.roleName !== 'admin') return;
+  try {
+    const status = await apiFetch(`${API_URL}/backup`).then(r => r.json());
+    const late = !status.lastSuccess || Date.now() - new Date(status.lastSuccess) > 2 * 86400000;
+    if (!status.configured || !late || !status.lastError) return;
+    warning.textContent = `⚠️ Online backup is not working: ${status.lastError}`;
+    warning.style.display = 'block';
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+async function loadBackupCard() {
+  const isAdmin = currentUser?.roleName === 'admin';
+  document.getElementById('backupCard').style.display = isAdmin ? '' : 'none';
+  if (!isAdmin) return;
+  try {
+    const status = await apiFetch(`${API_URL}/backup`).then(r => r.json());
+    document.getElementById('backupConnect').style.display = status.configured ? 'none' : '';
+    document.getElementById('backupTools').style.display = status.configured ? '' : 'none';
+    document.getElementById('backupDisconnect').style.display = status.fixed ? 'none' : '';
+    document.getElementById('backupStatus').innerHTML = !status.configured
+      ? 'Backup is off. Connect an online database to start.'
+      : `Connected to <strong>${esc(status.host)}</strong><br>` +
+        (status.lastSuccess ? `✓ Last backup: ${backupTime(status.lastSuccess)}` : 'No backup from this computer yet') +
+        (status.lastError ? `<br><span style="color: #c0392b;">${esc(status.lastError)}</span>` : '');
+    if (!status.configured) return;
+
+    const list = document.getElementById('backupList');
+    list.innerHTML = '<div class="empty-cell">Loading...</div>';
+    try {
+      const copies = await apiFetch(`${API_URL}/backup/copies`).then(r => r.json());
+      list.innerHTML = copies.map(c => `
+        <div class="expiry-row backup-row">
+          <div><strong>${backupTime(c.createdAt)}</strong>
+            <div class="sub-line">${esc(c.shopName || '')} • ${c.invoices} bills • ${c.products} products • ${c.customers} customers • ${Math.ceil(c.size / 1024)} KB</div></div>
+          <button class="btn-secondary btn-small" data-info="${esc(`${backupTime(c.createdAt)} • ${c.invoices} bills`)}" onclick="showRestoreModal(${c.id}, this.dataset.info)">Restore</button>
+        </div>
+      `).join('') || '<div class="empty-cell">No backups yet</div>';
+    } catch (error) {
+      list.innerHTML = `<div class="empty-cell">${esc(error.message)}</div>`;
+    }
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+function connectBackup() {
+  return saveOnce(async () => {
+    const field = document.getElementById('backupUrl');
+    if (!field.value.trim()) throw new Error('Paste the connection string');
+    showMessage('Connecting...');
+    await sendBackupRequest('PUT', '/connection', { url: field.value });
+    field.value = '';
+    await loadBackupCard();
+    showMessage('✓ Online backup is on');
+  });
+}
+
+function disconnectBackup() {
+  if (!confirm('Stop the daily backup? Backups already online stay there.')) return;
+  return saveOnce(async () => {
+    await sendBackupRequest('PUT', '/connection', { url: '' });
+    await loadBackupCard();
+  });
+}
+
+function runBackup() {
+  return saveOnce(async () => {
+    showMessage('Backup is running...');
+    try {
+      await sendBackupRequest('POST', '/copies');
+      showMessage('✓ Backup saved online');
+    } finally {
+      await loadBackupCard();
+    }
+  });
+}
+
+function showRestoreModal(id, info) {
+  restoreId = id;
+  document.getElementById('restoreInfo').textContent = info;
+  document.getElementById('restorePassword').value = '';
+  openModal('restoreModal');
+}
+
+function restoreBackup() {
+  return saveOnce(async () => {
+    await sendBackupRequest('POST', `/copies/${restoreId}/restore`, {
+      adminPassword: document.getElementById('restorePassword').value
+    });
+    closeModal('restoreModal');
+    alert('Backup restored. Please log in again.');
+    logout(true);
+  });
+}

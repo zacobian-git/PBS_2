@@ -72,7 +72,7 @@ def is_allowed(role, method, path):
     if role == 'admin':
         return True
     if role in ('manager', 'accountant'):
-        if resource == 'reset-database':
+        if resource in ('reset-database', 'backup'):
             return False
         if resource == 'users' and method != 'GET':
             return False

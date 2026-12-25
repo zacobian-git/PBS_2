@@ -298,13 +298,18 @@ All data is stored locally in the `data/` folder:
 
 **These are plain JSON files** - easily viewable and portable.
 
-### Backup Your Data:
-```bash
-# Regular backup strategy
-- Copy the entire 'data/' folder weekly
-- Store in cloud (Google Drive, Dropbox, etc.)
-- Version control with Git
-```
+### Daily Online Backup
+The shop runs on a local database, so billing works without internet. Once a day, while the app is running, a full copy goes to your online Postgres database.
+
+1. Create a free Postgres database, for example on Supabase, and copy its connection string (Supabase: **Connect → Session pooler**)
+2. Log in as admin → Settings → Database Settings → paste it → **Connect**
+
+- **Backup Now** sends one at once. The dashboard shows a warning if backups fail for two days
+- The last 30 backups are kept, and one per month for a year
+- **Restore** brings all data back, also on a new computer. The data it replaces is saved as `data/before-restore-*.db`
+- The connection string is a password. It is stored only in `data/backup.json` on this computer. You can set `PBS_BACKUP_URL` instead
+
+To start with an empty database: Settings → Database Settings → **Reset All Data**.
 
 ---
 

@@ -192,6 +192,27 @@
       <div style="background: white; border-radius: 10px; padding: 25px; border: 1px solid #e0e0e0; max-width: 600px;">
         <h3 style="margin-bottom: 20px; font-size: 16px; font-weight: 600; color: #2c3e3a;">Database Management</h3>
         
+        <div id="backupCard" class="backup-card" style="display: none;">
+          <h4>☁️ Daily Online Backup</h4>
+          <p id="backupStatus" class="info-strip"></p>
+          <div id="backupConnect">
+            <p class="hint">Paste the connection string of your online Postgres database (Supabase, Neon or any other). In Supabase: <strong>Connect → Session pooler</strong>.</p>
+            <div class="form-group">
+              <label>Connection string</label>
+              <input type="password" id="backupUrl" autocomplete="off" placeholder="postgresql://user:password@host:5432/postgres">
+            </div>
+            <button class="btn-primary" onclick="connectBackup()">Connect</button>
+          </div>
+          <div id="backupTools" style="display: none;">
+            <div class="row-actions">
+              <button class="btn-primary" onclick="runBackup()">Backup Now</button>
+              <button class="btn-secondary" id="backupDisconnect" onclick="disconnectBackup()">Disconnect</button>
+            </div>
+            <h4 style="margin-top: 18px;">Saved backups</h4>
+            <div id="backupList" class="pick-list"></div>
+          </div>
+        </div>
+
         <div style="margin-bottom: 30px; padding: 20px; border-radius: 8px; border: 1px solid #ffe8e8; background: #fffafb;">
           <h4 style="color: #e74c3c; font-size: 15px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px;">
             <span>⚠️</span> Critical Actions

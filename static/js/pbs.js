@@ -354,7 +354,10 @@ function switchPage(page, options = {}) {
   }
 
   applyShopType(allData.settings?.shopType); // drop an unsaved preview from Settings
-  if (page === 'dashboard') loadDashboard();
+  if (page === 'dashboard') {
+    loadDashboard();
+    checkBackup();
+  }
   if (page === 'pos') loadPOSProducts();
   if (page === 'khata') loadKhataPage();
   if (page === 'returns') loadReturnsPage();
@@ -386,6 +389,7 @@ function switchSettingsTab(tabId) {
     targetContent.style.display = 'block';
     targetContent.classList.add('active');
   }
+  if (tabId === 'database-settings') loadBackupCard();
   
   // Activate target button
   const targetBtn = settingsPage.querySelector(`.tab-btn[onclick*="${tabId}"]`);
