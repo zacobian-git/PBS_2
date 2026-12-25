@@ -63,10 +63,17 @@ python main.py
 ```
 
 The system will automatically:
-1. Install dependencies (Flask, Flask-CORS) if needed
+1. Install dependencies (Flask) if needed
 2. Start backend API server (port 5000)
 3. Start frontend server (port 8765)
 4. Open the application in your browser
+
+### Login and network access
+- First login: username `admin`, password `admin123`. You must set a new password before you can continue.
+- The app opens only on the computer it runs on. To use it from other devices on your network, start it with `PBS_HOST=0.0.0.0`. Traffic is not encrypted, so do this only on a network you trust.
+- Roles: admin (everything), manager (everything except adding users and resetting data), accountant (like manager, but cannot delete), cashier (sales and payments), warehouse (view stock and add products).
+- Back up the `data/` folder. `PBS_DATA_DIR` moves it elsewhere.
+- Run the tests with `python -m unittest discover tests`.
 
 ### First-Time Setup:
 1. **Go to Settings tab**
@@ -291,7 +298,7 @@ All data is stored locally in the `data/` folder:
 
 ### Backend API
 - **File:** `launch_billing_app.py` (embedded)
-- **Framework:** Flask + Flask-CORS
+- **Framework:** Flask
 - **Database:** JSON files (local storage)
 - **Port:** 5000
 - **Python Version:** 3.x
@@ -353,7 +360,7 @@ BACKEND_PORT = 5000
 
 ### Flask Not Installing
 ```bash
-pip install flask flask-cors
+pip install -r requirements.txt
 python launch_billing_app.py
 ```
 

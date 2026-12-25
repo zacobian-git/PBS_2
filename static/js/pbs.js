@@ -21,8 +21,56 @@ function getCurrencySymbol() {
   return (allData.settings && allData.settings.currency) || '₹';
 }
 
+// Escape text before putting it in innerHTML. Use for every value that a user typed.
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
+}
+
+function roundMoney(value) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+// The database stores times as UTC "YYYY-MM-DD HH:MM:SS"
+function parseDbDate(value) {
+  return new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value) ? value.replace(' ', 'T') + 'Z' : value);
+}
+
+// fetch() that throws the server's error message when a request fails
+async function apiFetch(url, options) {
+  const response = await fetch(url, options);
+  if (response.ok) return response;
+
+  let message = `Request failed (${response.status})`;
+  try {
+    const body = await response.json();
+    message = body.error || body.message || message;
+  } catch (e) { /* not JSON */ }
+
+  // Session ended on the server: go back to the login page
+  if (response.status === 401 && currentUser) {
+    currentUser = null;
+    window.location.reload();
+  }
+  const error = new Error(message);
+  error.status = response.status;
+  throw error;
+}
+
+// Load a list, or an empty one when this role may not see it
+async function loadList(path) {
+  try {
+    return await (await apiFetch(`${API_URL}${path}`)).json();
+  } catch (error) {
+    if (error.status === 403) return [];
+    throw error;
+  }
+}
+
 // Initialize
 let currentUser = null;
+let allowedPages = [];
 
 // Camera helpers used by barcode scanner to pick the most reliable camera
 async function getPreferredCameraDeviceId() {
@@ -92,21 +140,12 @@ async function handleLogin(e) {
     }
 
     if (result.success) {
-      currentUser = result.user;
-      localStorage.setItem('currentUser', JSON.stringify(currentUser));
-      
-      // Animation for login page removal
-      const loginPage = document.getElementById('loginPage');
-      loginPage.classList.add('hidden');
-      
-      // Update UI with user info
-      updateUserInfo();
-      
-      // Load all data after login
-      await loadAllData();
-      switchPage(getCurrentRoutePage(), { updateUrl: false });
-      
-      showMessage(`Welcome back, ${currentUser.fullName}!`);
+      if (result.mustChangePassword) {
+        showForcePasswordForm(password);
+      } else {
+        await startApp(result);
+        showMessage(`Welcome back, ${currentUser.fullName}!`);
+      }
     } else {
       errorMsg.textContent = result.message || 'Invalid username or password';
       errorMsg.style.display = 'block';
@@ -128,33 +167,85 @@ function updateUserInfo() {
   }
 }
 
-function logout(skipConfirm = false) {
-  if (!skipConfirm) {
-    const confirmed = window.confirm('Are you sure you want to logout?');
-    if (!confirmed) {
-      return;
+async function startApp(sessionData) {
+  currentUser = sessionData.user;
+  allowedPages = sessionData.pages;
+  document.getElementById('loginPage').classList.add('hidden');
+  updateUserInfo();
+  applyPermissions();
+  startInactivityMonitoring();
+  await loadAllData();
+  switchPage(getCurrentRoutePage(), { updateUrl: false });
+}
+
+// Hide menu items this role cannot open. The server enforces the same rules.
+function applyPermissions() {
+  document.querySelectorAll('.nav-item').forEach(item => {
+    const page = item.getAttribute('onclick')?.match(/switchPage\('(\w+)'\)/)?.[1];
+    if (page) item.style.display = allowedPages.includes(page) ? '' : 'none';
+  });
+}
+
+function showForcePasswordForm(currentPassword = '') {
+  document.getElementById('loginForm').style.display = 'none';
+  document.getElementById('forcePasswordForm').style.display = 'block';
+  document.getElementById('forceCurrentPassword').value = currentPassword;
+}
+
+async function handleForcePasswordChange(e) {
+  e.preventDefault();
+  const errorMsg = document.getElementById('loginErrorMsg');
+  const newPassword = document.getElementById('forceNewPassword').value;
+  errorMsg.style.display = 'none';
+  try {
+    if (newPassword !== document.getElementById('forceConfirmPassword').value) {
+      throw new Error('Passwords do not match');
     }
+    await apiFetch(`${API_URL}/account/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        currentPassword: document.getElementById('forceCurrentPassword').value,
+        newPassword
+      })
+    });
+    const me = await apiFetch(`${API_URL}/me`).then(r => r.json());
+    document.getElementById('forcePasswordForm').reset();
+    await startApp(me);
+    showMessage('✓ Password changed');
+  } catch (error) {
+    errorMsg.textContent = error.message;
+    errorMsg.style.display = 'block';
+  }
+}
+
+async function logout(skipConfirm = false) {
+  if (!skipConfirm && !window.confirm('Are you sure you want to logout?')) {
+    return;
   }
 
   stopInactivityMonitoring();
   currentUser = null;
-  localStorage.removeItem('currentUser');
-  const loginPage = document.getElementById('loginPage');
-  loginPage.classList.remove('hidden');
-  document.getElementById('loginForm').reset();
-  document.getElementById('loginErrorMsg').style.display = 'none';
+  try {
+    await apiFetch(`${API_URL}/logout`, { method: 'POST' });
+  } catch (error) {
+    showError('Could not log out. Check the connection and try again.');
+    return;
+  }
+  // Reload so that no business data stays on the page
+  window.location.reload();
 }
 
 async function init() {
-  const savedUser = localStorage.getItem('currentUser');
-  if (savedUser) {
-    currentUser = JSON.parse(savedUser);
-    document.getElementById('loginPage').classList.add('hidden');
-    updateUserInfo();
-    await loadAllData();
-    switchPage(getCurrentRoutePage(), { updateUrl: false });
-  } else {
-    // Show login page if no user saved
+  localStorage.removeItem('currentUser'); // left over from older versions
+  try {
+    const me = await apiFetch(`${API_URL}/me`).then(r => r.json());
+    if (me.mustChangePassword) {
+      showForcePasswordForm();
+    } else {
+      await startApp(me);
+    }
+  } catch (error) {
     document.getElementById('loginPage').classList.remove('hidden');
   }
 
@@ -172,15 +263,15 @@ async function init() {
 async function loadAllData() {
   try {
     const [settings, customers, products, suppliers, invoices, payments, movements, users, roles] = await Promise.all([
-      fetch(`${API_URL}/settings`).then(r => r.json()),
-      fetch(`${API_URL}/customers`).then(r => r.json()),
-      fetch(`${API_URL}/products`).then(r => r.json()),
-      fetch(`${API_URL}/suppliers`).then(r => r.json()),
-      fetch(`${API_URL}/invoices`).then(r => r.json()),
-      fetch(`${API_URL}/payments`).then(r => r.json()),
-      fetch(`${API_URL}/stock-movements`).then(r => r.json()),
-      fetch(`${API_URL}/users`).then(r => r.json()),
-      fetch(`${API_URL}/roles`).then(r => r.json())
+      apiFetch(`${API_URL}/settings`).then(r => r.json()),
+      loadList('/customers'),
+      loadList('/products'),
+      loadList('/suppliers'),
+      loadList('/invoices'),
+      loadList('/payments'),
+      loadList('/stock-movements'),
+      loadList('/users'),
+      loadList('/roles')
     ]);
 
     allData = { settings, customers, products, suppliers, invoices, payments, stockMovements: movements, users, roles, vendors: [], expenses: [], staff: [], vendorCategories: [] };
@@ -202,7 +293,7 @@ async function loadAllData() {
     if (typeof updateInvoiceTotals === 'function') updateInvoiceTotals();
   } catch (error) {
     console.error('Error loading data:', error);
-    showError('Failed to load data. Check API connection.');
+    showError(error.message || 'Failed to load data. Check API connection.');
   }
 }
 
@@ -222,8 +313,12 @@ function showError(msg) {
 
 function switchPage(page, options = {}) {
   const { updateUrl = true } = options;
-  if (!document.getElementById(page)) {
-    page = 'dashboard';
+  if (!document.getElementById(page) || !allowedPages.includes(page)) {
+    page = allowedPages[0];
+    if (!page) {
+      showError('Your account has no role. Ask the admin to set one.');
+      return;
+    }
   }
 
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
@@ -369,7 +464,7 @@ async function previewBarcode(inputId) {
   }
 
   try {
-    const response = await fetch(`${API_URL}/barcode/${encodeURIComponent(barcodeValue)}`);
+    const response = await apiFetch(`${API_URL}/barcode/${encodeURIComponent(barcodeValue)}`);
     if (!response.ok) {
       throw new Error('Failed to generate barcode image.');
     }
@@ -382,7 +477,7 @@ async function previewBarcode(inputId) {
     openModal('barcodePreviewModal');
 
   } catch (error) {
-    showError('Error generating barcode');
+    showError(error.message || 'Error generating barcode');
     console.error(error);
   }
 }
@@ -404,7 +499,7 @@ async function saveProduct() {
   };
 
   try {
-    await fetch(`${API_URL}/products`, {
+    await apiFetch(`${API_URL}/products`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -413,7 +508,7 @@ async function saveProduct() {
     await loadAllData();
     showMessage('✓ Product added');
   } catch (error) {
-    showError('Error saving product');
+    showError(error.message || 'Error saving product');
     console.error(error);
   }
 }
@@ -434,20 +529,20 @@ function loadProductsPage() {
   }
 
   tbody.innerHTML = filteredProducts.map(p => {
-    const status = p.stock === 0 ? '<span class="badge badge-danger">Out of Stock</span>' 
+    const status = p.stock <= 0 ? '<span class="badge badge-danger">Out of Stock</span>' 
                  : p.stock <= p.minStock ? '<span class="badge badge-warning">Low Stock</span>'
                  : '<span class="badge badge-success">In Stock</span>';
     const margin = ((p.price - (p.cost || 0)) / p.price * 100).toFixed(1);
     return `
       <tr>
-        <td>${p.name}</td>
-        <td>${p.category || '-'}</td>
-        <td>${p.unit || 'Pieces'}</td>
+        <td>${esc(p.name)}</td>
+        <td>${esc(p.category || '-')}</td>
+        <td>${esc(p.unit || 'Pieces')}</td>
         <td>₹${(p.cost || 0).toFixed(2)}</td>
         <td>₹${p.price.toFixed(2)}</td>
-        <td>${p.stock}</td>
-        <td>${p.minStock}</td>
-        <td>${status}</td>
+        <td>${esc(p.stock)}</td>
+        <td>${esc(p.minStock)}</td>
+        <td>${esc(status)}</td>
         <td>
           <button class="btn-secondary btn-small" onclick="editProduct('${p.id}')">Edit</button>
           <button class="btn-danger btn-small" onclick="deleteProduct('${p.id}')">Delete</button>
@@ -460,11 +555,11 @@ function loadProductsPage() {
 async function deleteProduct(id) {
   if (!confirm('Delete this product?')) return;
   try {
-    await fetch(`${API_URL}/products/${id}`, { method: 'DELETE' });
+    await apiFetch(`${API_URL}/products/${id}`, { method: 'DELETE' });
     await loadAllData();
     showMessage('✓ Product deleted');
   } catch (error) {
-    showError('Error deleting product');
+    showError(error.message || 'Error deleting product');
   }
 }
 
@@ -490,7 +585,7 @@ function loadPOSProducts() {
   // Update category filters
   const filterContainer = document.getElementById('posCategoryFilters');
   filterContainer.innerHTML = `<button class="btn-secondary btn-small ${currentPosCategory === 'all' ? 'active' : ''}" onclick="filterPosByCategory('all')">All</button>` + 
-    categories.map(cat => `<button class="btn-secondary btn-small ${currentPosCategory === cat ? 'active' : ''}" onclick="filterPosByCategory('${cat}')">${cat}</button>`).join('');
+    categories.map(cat => `<button class="btn-secondary btn-small ${currentPosCategory === cat ? 'active' : ''}" data-category="${esc(cat)}" onclick="filterPosByCategory(this.dataset.category)">${esc(cat)}</button>`).join('');
 
   const filteredProducts = allData.products.filter(p => {
     const matchesCategory = currentPosCategory === 'all' || p.category === currentPosCategory;
@@ -507,12 +602,12 @@ function loadPOSProducts() {
     const isLowStock = p.stock > 0 && p.stock <= p.minStock;
     return `
       <div class="pos-item ${isOutOfStock ? 'out-of-stock' : ''} ${isLowStock ? 'low-stock-warning' : ''}" 
-           onclick="addToCart('${p.id}', '${p.name}', ${p.price}, ${p.stock}, '${p.unit || 'Pieces'}')">
-        <div class="pos-item-name">${p.name}</div>
+           onclick="addToCart('${p.id}')">
+        <div class="pos-item-name">${esc(p.name)}</div>
         <div class="pos-item-price">₹${p.price.toFixed(2)}</div>
-        <div style="font-size: 11px; color: #666; margin-bottom: 4px;">Unit: ${p.unit || 'Pieces'}</div>
+        <div style="font-size: 11px; color: #666; margin-bottom: 4px;">Unit: ${esc(p.unit || 'Pieces')}</div>
         <div class="pos-item-stock">
-          ${isOutOfStock ? 'Out of stock' : `${p.stock} in stock`}
+          ${isOutOfStock ? 'Out of stock' : `${esc(p.stock)} in stock`}
         </div>
       </div>
     `;
@@ -539,19 +634,27 @@ function filterPosProducts() {
     const isLowStock = p.stock > 0 && p.stock <= p.minStock;
     return `
       <div class="pos-item ${isOutOfStock ? 'out-of-stock' : ''} ${isLowStock ? 'low-stock-warning' : ''}" 
-           onclick="addToCart('${p.id}', '${p.name}', ${p.price}, ${p.stock}, '${p.unit || 'Pieces'}')">
-        <div class="pos-item-name">${p.name}</div>
+           onclick="addToCart('${p.id}')">
+        <div class="pos-item-name">${esc(p.name)}</div>
         <div class="pos-item-price">₹${p.price.toFixed(2)}</div>
-        <div style="font-size: 11px; color: #666; margin-bottom: 4px;">Unit: ${p.unit || 'Pieces'}</div>
+        <div style="font-size: 11px; color: #666; margin-bottom: 4px;">Unit: ${esc(p.unit || 'Pieces')}</div>
         <div class="pos-item-stock">
-          ${isOutOfStock ? 'Out of stock' : `${p.stock} in stock`}
+          ${isOutOfStock ? 'Out of stock' : `${esc(p.stock)} in stock`}
         </div>
       </div>
     `;
   }).join('');
 }
 
-function addToCart(productId, name, price, stock, unit) {
+function addToCart(productId) {
+  const product = allData.products.find(p => p.id === productId);
+  if (!product) {
+    showError('Product not found');
+    return;
+  }
+  const { name, price, stock } = product;
+  const unit = product.unit || 'Pieces';
+
   if (stock <= 0) {
     showError('Product is out of stock and cannot be added to the cart.');
     return;
@@ -559,14 +662,15 @@ function addToCart(productId, name, price, stock, unit) {
 
   const existingItem = posCart.find(i => i.productId === productId);
   if (existingItem) {
-    if (existingItem.quantity < stock) {
+    if (existingItem.quantity + 1 <= stock) {
       existingItem.quantity++;
     } else {
       showError('Insufficient stock');
       return;
     }
   } else {
-    posCart.push({ productId, name, price, quantity: 1, unit });
+    // Loose items can have less than 1 kg or litre left
+    posCart.push({ productId, name, price, quantity: Math.min(1, stock), unit });
   }
   updatePOSCart();
 }
@@ -604,7 +708,7 @@ async function startBarcodeScanPOS() {
       showError('Product not found for barcode: ' + barcode);
       return;
     }
-    addToCart(product.id, product.name, product.price, product.stock, product.unit || 'Pieces');
+    addToCart(product.id);
     showMessage('Added to cart via barcode: ' + product.name);
   } catch (error) {
     console.error(error);
@@ -798,9 +902,9 @@ function updatePOSCart() {
     return `
       <div class="cart-item">
         <div style="flex: 1;">
-          <div style="font-weight: 500;">${item.name} (${item.unit})</div>
+          <div style="font-weight: 500;">${esc(item.name)} (${esc(item.unit)})</div>
           <div style="display: flex; align-items: center; gap: 5px; margin-top: 4px;">
-            <input type="number" value="${item.quantity}" 
+            <input type="number" value="${esc(item.quantity)}" 
                    step="${isWeightUnit ? '0.001' : '1'}" 
                    min="${isWeightUnit ? '0.001' : '1'}"
                    style="width: 60px; padding: 2px 4px; border: 1px solid #ddd; border-radius: 4px; font-size: 12px;"
@@ -816,9 +920,10 @@ function updatePOSCart() {
     `;
   }).join('');
 
-  const discountAmount = subtotal * (discountPercent / 100);
+  subtotal = roundMoney(subtotal);
+  const discountAmount = roundMoney(subtotal * (discountPercent / 100));
   const discountedSubtotal = Math.max(subtotal - discountAmount, 0);
-  const taxAmount = discountedSubtotal * (taxPercent / 100);
+  const taxAmount = roundMoney(discountedSubtotal * (taxPercent / 100));
   const total = discountedSubtotal + taxAmount;
 
   document.getElementById('posSubtotal').textContent = `${currency}${subtotal.toFixed(2)}`;
@@ -881,7 +986,18 @@ function clearPOSCart() {
   updatePOSCart();
 }
 
+// Take current prices into the cart, for example after a price was changed elsewhere
+function refreshCartPrices() {
+  posCart.forEach(item => {
+    const product = allData.products.find(p => p.id === item.productId);
+    if (product) item.price = product.price;
+  });
+  updatePOSCart();
+}
+
+let posSaleInProgress = false; // stops a double click from billing twice
 async function completePOSSale() {
+  if (posSaleInProgress) return;
   if (posCart.length === 0) {
     showError('Add items to cart first');
     return;
@@ -892,8 +1008,9 @@ async function completePOSSale() {
   const discountPercent = parseFloat(document.getElementById('posDiscount').value) || 0;
   const taxPercent = parseFloat(document.getElementById('posTax').value) || 0;
 
+  posSaleInProgress = true;
   try {
-    const response = await fetch(`${API_URL}/pos/sale`, {
+    const response = await apiFetch(`${API_URL}/pos/sale`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -906,8 +1023,7 @@ async function completePOSSale() {
         })),
         paymentMethod,
         discountPercent,
-        taxPercent,
-        notes: 'POS Sale'
+        taxPercent
       })
     });
     
@@ -917,10 +1033,14 @@ async function completePOSSale() {
     // Show invoice preview
     showInvoicePreview(saleData);
     clearPOSCart();
-    
+    await loadAllData(); // new stock, invoice and payment
   } catch (error) {
-    showError('Error completing sale');
     console.error(error);
+    await loadAllData();
+    refreshCartPrices();
+    showError(error.message || 'Error completing sale');
+  } finally {
+    posSaleInProgress = false;
   }
 }
 
@@ -948,7 +1068,7 @@ function holdPOSCart() {
      return;
    }
    
-   const list = heldCarts.map((c, i) => `${i+1}. ${c.name} (${c.items.length} items) - ${c.time}`).join('\n');
+   const list = heldCarts.map((c, i) => `${i+1}. ${esc(c.name)} (${c.items.length} items) - ${c.time}`).join('\n');
    const choice = prompt(`Select a cart to resume (1-${heldCarts.length}):\n${list}`);
    
    if (choice && heldCarts[choice-1]) {
@@ -956,7 +1076,7 @@ function holdPOSCart() {
      posCart = cart.items;
      const custSelect = document.getElementById('posCustomerSelect');
      if (custSelect) custSelect.value = cart.customerId || '';
-     updatePOSCart();
+     refreshCartPrices();
      showMessage(`Resumed: ${cart.name}`);
    }
  }
@@ -984,7 +1104,7 @@ async function saveSupplier() {
   };
 
   try {
-    await fetch(`${API_URL}/suppliers`, {
+    await apiFetch(`${API_URL}/suppliers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -993,7 +1113,7 @@ async function saveSupplier() {
     await loadAllData();
     showMessage('✓ Supplier added');
   } catch (error) {
-    showError('Error saving supplier');
+    showError(error.message || 'Error saving supplier');
   }
 }
 
@@ -1016,11 +1136,11 @@ function loadSuppliersPage() {
 
   tbody.innerHTML = filteredSuppliers.map(s => `
     <tr>
-      <td>${s.name}</td>
-      <td>${s.contactPerson || '-'}</td>
-      <td>${s.email || '-'}</td>
-      <td>${s.phone || '-'}</td>
-      <td>${s.city || '-'}</td>
+      <td>${esc(s.name)}</td>
+      <td>${esc(s.contactPerson || '-')}</td>
+      <td>${esc(s.email || '-')}</td>
+      <td>${esc(s.phone || '-')}</td>
+      <td>${esc(s.city || '-')}</td>
       <td>
         <button class="btn-secondary btn-small" onclick="editSupplier('${s.id}')">Edit</button>
         <button class="btn-danger btn-small" onclick="deleteSupplier('${s.id}')">Delete</button>
@@ -1032,11 +1152,11 @@ function loadSuppliersPage() {
 async function deleteSupplier(id) {
   if (!confirm('Delete supplier?')) return;
   try {
-    await fetch(`${API_URL}/suppliers/${id}`, { method: 'DELETE' });
+    await apiFetch(`${API_URL}/suppliers/${id}`, { method: 'DELETE' });
     await loadAllData();
     showMessage('✓ Supplier deleted');
   } catch (error) {
-    showError('Error deleting supplier');
+    showError(error.message || 'Error deleting supplier');
   }
 }
 
@@ -1054,7 +1174,7 @@ function prepareCreateInvoicePage() {
     // Populate customers
     const customerSelect = document.getElementById('invoiceCustomer');
     customerSelect.innerHTML = '<option value="">Select Customer</option>' + 
-        allData.customers.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+        allData.customers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
 
     // Clear any existing items
     document.getElementById('invoiceItems').innerHTML = '';
@@ -1080,8 +1200,8 @@ function updateCustomerDetails() {
     const customer = allData.customers.find(c => c.id === id);
     if (customer) {
         div.innerHTML = `
-            <strong>Customer Details:</strong> ${customer.email || 'No email'} | ${customer.phone || 'No phone'} | ${customer.city || 'No city'}
-            <br><strong>Loyalty:</strong> ${customer.loyaltyTier || 'Bronze'} (${customer.loyaltyPoints || 0} pts)
+            <strong>Customer Details:</strong> ${esc(customer.email || 'No email')} | ${esc(customer.phone || 'No phone')} | ${esc(customer.city || 'No city')}
+            <br><strong>Loyalty:</strong> ${esc(customer.loyaltyTier || 'Bronze')} (${esc(customer.loyaltyPoints || 0)} pts)
         `;
         div.style.display = 'block';
     }
@@ -1136,8 +1256,8 @@ function handleProductSearch(input) {
         resultsDiv.innerHTML = filtered.map(p => `
             <div class="product-result-item" onclick="selectProductFromSearch(this, '${p.id}')">
                 <div>
-                    <div class="p-name">${p.name}</div>
-                    <div class="p-meta">${p.category || 'No Category'} | Stock: ${p.stock}</div>
+                    <div class="p-name">${esc(p.name)}</div>
+                    <div class="p-meta">${esc(p.category || 'No Category')} | Stock: ${esc(p.stock)}</div>
                 </div>
                 <div class="p-price">₹${p.price.toFixed(2)}</div>
             </div>
@@ -1202,12 +1322,13 @@ function updateInvoiceTotals() {
     });
 
     const discountPercent = parseFloat(document.getElementById('invoiceDiscount').value) || 0;
-    const discountAmount = subtotal * (discountPercent / 100);
+    subtotal = roundMoney(subtotal);
+    const discountAmount = roundMoney(subtotal * (discountPercent / 100));
     const afterDiscount = subtotal - discountAmount;
 
     const taxPercent = parseFloat(document.getElementById('invoiceTax').value) || 0;
-    const taxAmount = afterDiscount * (taxPercent / 100);
-    const total = afterDiscount + taxAmount;
+    const taxAmount = roundMoney(afterDiscount * (taxPercent / 100));
+    const total = roundMoney(afterDiscount + taxAmount);
 
     const initialPayment = parseFloat(document.getElementById('invoiceInitialPayment').value) || 0;
     const balance = total - initialPayment;
@@ -1259,40 +1380,21 @@ async function saveCreatedInvoice() {
         discountPercent: discount,
         taxPercent: taxPercent,
         items,
-        status: initialPayment > 0 ? 'Partial' : 'Draft',
-        invoiceNo: `INV-${Date.now().toString().slice(-6)}`
+        initialPayment
     };
 
     try {
-        const response = await fetch(`${API_URL}/invoices`, {
+        await apiFetch(`${API_URL}/invoices`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(invoiceData)
         });
         
-        if (!response.ok) throw new Error('Failed to save invoice');
-        const result = await response.json();
-        const invoiceId = result.invoice.id;
-
-        // If initial payment was made, record it
-        if (initialPayment > 0) {
-            await fetch(`${API_URL}/payments`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    invoiceId: invoiceId,
-                    amount: initialPayment,
-                    method: 'Cash',
-                    notes: 'Initial payment at invoice creation'
-                })
-            });
-        }
-        
         showMessage('Invoice created successfully');
         switchPage('invoices');
         await loadAllData();
     } catch (error) {
-        showError('Error creating invoice');
+        showError(error.message || 'Error creating invoice');
         console.error(error);
     }
 }
@@ -1317,7 +1419,7 @@ async function saveStockMovement() {
   };
 
   try {
-    await fetch(`${API_URL}/stock-movements`, {
+    await apiFetch(`${API_URL}/stock-movements`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -1326,7 +1428,7 @@ async function saveStockMovement() {
     await loadAllData();
     showMessage('✓ Stock updated');
   } catch (error) {
-    showError('Error updating stock');
+    showError(error.message || 'Error updating stock');
   }
 }
 
@@ -1336,7 +1438,7 @@ function loadInventoryPage() {
   const report = {
     totalProducts: allData.products.length,
     lowStockItems: allData.products.filter(p => p.stock <= p.minStock).length,
-    outOfStock: allData.products.filter(p => p.stock === 0).length,
+    outOfStock: allData.products.filter(p => p.stock <= 0).length,
     totalValue: allData.products.reduce((sum, p) => sum + (p.stock * p.price), 0)
   };
 
@@ -1357,13 +1459,13 @@ function loadInventoryPage() {
   }
 
   tbody.innerHTML = allData.products.map(p => {
-    const status = p.stock === 0 ? 'out-of-stock' : p.stock <= p.minStock ? 'low-stock' : 'in-stock';
-    const statusText = p.stock === 0 ? 'Out of Stock' : p.stock <= p.minStock ? 'Low Stock' : 'OK';
+    const status = p.stock <= 0 ? 'out-of-stock' : p.stock <= p.minStock ? 'low-stock' : 'in-stock';
+    const statusText = p.stock <= 0 ? 'Out of Stock' : p.stock <= p.minStock ? 'Low Stock' : 'OK';
     return `
       <tr>
-        <td><strong>${p.name}</strong></td>
-        <td>${p.stock}</td>
-        <td>${p.minStock}</td>
+        <td><strong>${esc(p.name)}</strong></td>
+        <td>${esc(p.stock)}</td>
+        <td>${esc(p.minStock)}</td>
         <td><span class="${status === 'out-of-stock' ? 'low-stock' : status}">${statusText}</span></td>
         <td><button class="btn-secondary btn-small" onclick="editStockFor('${p.id}')">Adjust</button></td>
       </tr>
@@ -1378,14 +1480,13 @@ function loadInventoryPage() {
   }
 
   movements.innerHTML = allData.stockMovements.slice(0, 5).map(m => {
-    const product = allData.products.find(p => p.id === m.productId);
     return `
       <div style="margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid #eee;">
-        <div style="font-weight: 500;">${product?.name || 'Unknown'}</div>
+        <div style="font-weight: 500;">${esc(m.productName || 'Unknown')}</div>
         <div style="font-size: 12px; color: #888;">
-          ${m.type === 'in' ? '+' : '-'}${m.quantity} | ${m.reason || 'Adjustment'} | 
+          ${m.type === 'in' ? '+' : '-'}${esc(m.quantity)} | ${esc(m.reason || 'Adjustment')}${m.source === 'manual' ? ` |
           <button class="btn-secondary btn-small" style="padding: 2px 8px; font-size: 10px;" onclick="editStockMovement('${m.id}')">Edit</button>
-          <button class="btn-danger btn-small" style="padding: 2px 8px; font-size: 10px;" onclick="deleteStockMovement('${m.id}')">Delete</button>
+          <button class="btn-danger btn-small" style="padding: 2px 8px; font-size: 10px;" onclick="deleteStockMovement('${m.id}')">Delete</button>` : ` | ${esc(m.reference)}`}
         </div>
       </div>
     `;
@@ -1398,12 +1499,17 @@ function editStockFor(productId) {
 }
 
 // ============ INVOICES ============
+// Nothing left to pay
+function isSettled(invoice) {
+  return invoice.status === 'Paid' || invoice.status === 'Returned';
+}
+
 function loadInvoicesPage() {
   const tbody = document.getElementById('invoicesTable');
   const search = document.getElementById('invoiceSearch')?.value.toLowerCase().trim() || '';
   const filteredInvoices = allData.invoices.filter(inv => {
     if (!search) return true;
-    const customerName = (allData.customers.find(c => c.id === inv.customerId)?.name || '').toLowerCase();
+    const customerName = (inv.customerName || '').toLowerCase();
     return (inv.invoiceNo && inv.invoiceNo.toLowerCase().includes(search)) ||
       customerName.includes(search) ||
       (inv.status && inv.status.toLowerCase().includes(search)) ||
@@ -1416,35 +1522,36 @@ function loadInvoicesPage() {
   }
 
   tbody.innerHTML = filteredInvoices.map(inv => {
-    const customer = allData.customers.find(c => c.id === inv.customerId);
-    const date = new Date(inv.invoiceDate || inv.createdAt).toLocaleDateString();
+    const date = parseDbDate(inv.invoiceDate || inv.createdAt).toLocaleDateString();
     
     // Calculate paid amount from payments
     const payments = allData.payments.filter(p => p.invoiceId === inv.id);
     const paidAmount = inv.status === 'Paid' ? (inv.total || 0) : payments.reduce((sum, p) => sum + (p.amount || 0), 0);
-    const balance = inv.status === 'Paid' ? 0 : (inv.total || 0) - paidAmount;
+    const balance = isSettled(inv) ? 0 : (inv.total || 0) - paidAmount;
 
     const statusBadges = {
       'Draft': 'badge-info',
       'Sent': 'badge-info',
       'Pending': 'badge-warning',
       'Paid': 'badge-success',
-      'Partial': 'badge-warning'
+      'Partial': 'badge-warning',
+      'Returned': 'badge-danger'
     };
     
     let status = inv.status;
-    if (paidAmount >= (inv.total || 0) && inv.total > 0) status = 'Paid';
+    if (status === 'Returned') { /* keep */ }
+    else if (paidAmount >= (inv.total || 0) && inv.total > 0) status = 'Paid';
     else if (paidAmount > 0) status = 'Partial';
 
     return `
       <tr>
-        <td>${inv.invoiceNo}</td>
-        <td>${customer?.name || 'Unknown'}</td>
+        <td>${esc(inv.invoiceNo)}</td>
+        <td>${esc(inv.customerName || 'Walk-in Customer')}</td>
         <td>${date}</td>
         <td>₹${(inv.total || 0).toFixed(2)}</td>
         <td style="color: #27ae60; font-weight: 600;">₹${paidAmount.toFixed(2)}</td>
         <td style="color: ${balance > 0 ? '#e74c3c' : '#27ae60'}; font-weight: 600;">₹${balance.toFixed(2)}</td>
-        <td><span class="badge ${statusBadges[status] || 'badge-info'}">${status}</span></td>
+        <td><span class="badge ${statusBadges[status] || 'badge-info'}">${esc(status)}</span></td>
         <td><button class="btn-secondary btn-small" onclick="viewInvoice('${inv.id}')">View</button></td>
       </tr>
     `;
@@ -1456,12 +1563,11 @@ function showAddPaymentModal() {
   const select = document.getElementById('paymentInvoice');
   select.innerHTML = '<option value="">Select Invoice</option>';
   allData.invoices
-    .filter(inv => inv.status !== 'Paid')
+    .filter(inv => !isSettled(inv))
     .forEach(inv => {
       const option = document.createElement('option');
       option.value = inv.id;
-      const customer = allData.customers.find(c => c.id === inv.customerId);
-      option.textContent = `${inv.invoiceNo} - ${customer?.name || 'Unknown'} (₹${inv.total})`;
+      option.textContent = `${inv.invoiceNo} - ${inv.customerName || 'Walk-in Customer'} (₹${inv.total})`;
       select.appendChild(option);
     });
   openModal('paymentModal');
@@ -1483,7 +1589,7 @@ async function savePayment() {
   };
 
   try {
-    const response = await fetch(`${API_URL}/payments`, {
+    const response = await apiFetch(`${API_URL}/payments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -1506,7 +1612,7 @@ async function savePayment() {
     showMessage('✓ Payment recorded successfully');
 
   } catch (error) {
-    showError('Error recording payment');
+    showError(error.message || 'Error recording payment');
     console.error(error);
   }
 }
@@ -1530,22 +1636,22 @@ function loadPaymentsPage() {
 
   tbody.innerHTML = filteredPayments.map(pay => {
     const invoice = allData.invoices.find(i => i.id === pay.invoiceId);
-    const date = new Date(pay.createdAt).toLocaleDateString();
+    const date = parseDbDate(pay.createdAt).toLocaleDateString();
     
     // Calculate current balance for this invoice
     const invPayments = allData.payments.filter(p => p.invoiceId === pay.invoiceId);
     const totalPaid = invPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
-    const balance = invoice?.status === 'Paid' ? 0 : (invoice?.total || 0) - totalPaid;
+    const balance = !invoice || isSettled(invoice) ? 0 : (invoice?.total || 0) - totalPaid;
 
     return `
       <tr>
         <td>${pay.id.substring(0, 8)}</td>
-        <td>${invoice?.invoiceNo || '-'}</td>
+        <td>${esc(invoice?.invoiceNo || '-')}</td>
         <td style="color: #27ae60; font-weight: 600;">₹${pay.amount?.toFixed(2) || '0'}</td>
         <td style="color: #e74c3c; font-weight: 600;">₹${balance.toFixed(2)}</td>
-        <td>${pay.method}</td>
+        <td>${esc(pay.method)}</td>
         <td>${date}</td>
-        <td><span class="badge badge-success">${pay.status}</span></td>
+        <td><span class="badge badge-success">${esc(pay.status)}</span></td>
       </tr>
     `;
   }).join('');
@@ -1555,8 +1661,8 @@ function loadPaymentsPage() {
 async function loadStaffAndCategories() {
   try {
     const [staff, categories] = await Promise.all([
-      fetch(`${API_URL}/staff`).then(r => r.json()),
-      fetch(`${API_URL}/vendor-categories`).then(r => r.json())
+      loadList('/staff'),
+      loadList('/vendor-categories')
     ]);
     allData.staff = staff;
     allData.vendorCategories = categories;
@@ -1592,7 +1698,7 @@ function loadStaffPage() {
   const deptSelect = document.getElementById('staffDeptFilter');
   const currentDept = deptSelect.value;
   deptSelect.innerHTML = '<option value="all">All Departments</option>' + 
-    depts.map(d => `<option value="${d}">${d}</option>`).join('');
+    depts.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
   deptSelect.value = currentDept;
 
   if (filtered.length === 0) {
@@ -1602,12 +1708,12 @@ function loadStaffPage() {
 
   tbody.innerHTML = filtered.map(s => `
     <tr>
-      <td><strong>${s.fullName}</strong></td>
-      <td>${s.designation || '-'}</td>
-      <td><span class="badge badge-info">${s.department || '-'}</span></td>
+      <td><strong>${esc(s.fullName)}</strong></td>
+      <td>${esc(s.designation || '-')}</td>
+      <td><span class="badge badge-info">${esc(s.department || '-')}</span></td>
       <td>
-        <div style="font-size: 12px;">${s.phone || ''}</div>
-        <div style="font-size: 12px; color: #888;">${s.email || ''}</div>
+        <div style="font-size: 12px;">${esc(s.phone || '')}</div>
+        <div style="font-size: 12px; color: #888;">${esc(s.email || '')}</div>
       </td>
       <td style="font-weight: 600;">₹${(s.salary || 0).toFixed(2)}</td>
       <td>${s.joiningDate ? new Date(s.joiningDate).toLocaleDateString() : '-'}</td>
@@ -1659,7 +1765,7 @@ async function saveStaff() {
     const url = id ? `${API_URL}/staff/${id}` : `${API_URL}/staff`;
     const method = id ? 'PUT' : 'POST';
     
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -1671,7 +1777,7 @@ async function saveStaff() {
       showMessage(id ? '✓ Staff updated' : '✓ Staff added');
     }
   } catch (error) {
-    showError('Error saving staff member');
+    showError(error.message || 'Error saving staff member');
   }
 }
 
@@ -1697,11 +1803,11 @@ function editStaff(id) {
 async function deleteStaff(id) {
   if (!confirm('Are you sure you want to delete this staff member?')) return;
   try {
-    await fetch(`${API_URL}/staff/${id}`, { method: 'DELETE' });
+    await apiFetch(`${API_URL}/staff/${id}`, { method: 'DELETE' });
     await loadStaffAndCategories();
     showMessage('✓ Staff member removed');
   } catch (error) {
-    showError('Error deleting staff member');
+    showError(error.message || 'Error deleting staff member');
   }
 }
 
@@ -1719,7 +1825,7 @@ async function loadAttendance() {
   const tbody = document.getElementById('attendanceTable');
   
   try {
-    const response = await fetch(`${API_URL}/attendance?date=${date}`);
+    const response = await apiFetch(`${API_URL}/attendance?date=${date}`);
     const data = await response.json();
     
     if (data.length === 0) {
@@ -1729,7 +1835,7 @@ async function loadAttendance() {
 
     tbody.innerHTML = data.map(record => `
       <tr data-staff-id="${record.staffId}">
-        <td><strong>${record.fullName}</strong></td>
+        <td><strong>${esc(record.fullName)}</strong></td>
         <td>
           <select class="form-control status-select" onchange="updateAttendanceStats()" style="padding: 4px; font-size: 12px;">
             <option value="" ${!record.status ? 'selected' : ''}>-- Mark --</option>
@@ -1740,16 +1846,16 @@ async function loadAttendance() {
             <option value="Leave" ${record.status === 'Leave' ? 'selected' : ''}>Leave</option>
           </select>
         </td>
-        <td><input type="time" class="form-control clock-in" value="${record.clockIn || ''}" style="padding: 2px; font-size: 12px;"></td>
-        <td><input type="time" class="form-control clock-out" value="${record.clockOut || ''}" style="padding: 2px; font-size: 12px;"></td>
-        <td><input type="text" class="form-control att-notes" value="${record.notes || ''}" placeholder="Notes..." style="padding: 4px; font-size: 12px;"></td>
+        <td><input type="time" class="form-control clock-in" value="${esc(record.clockIn || '')}" style="padding: 2px; font-size: 12px;"></td>
+        <td><input type="time" class="form-control clock-out" value="${esc(record.clockOut || '')}" style="padding: 2px; font-size: 12px;"></td>
+        <td><input type="text" class="form-control att-notes" value="${esc(record.notes || '')}" placeholder="Notes..." style="padding: 4px; font-size: 12px;"></td>
       </tr>
     `).join('');
     
     updateAttendanceStats();
   } catch (error) {
     console.error('Error loading attendance:', error);
-    showError('Failed to load attendance');
+    showError(error.message || 'Failed to load attendance');
   }
 }
 
@@ -1795,7 +1901,7 @@ async function saveAttendance() {
   }
   
   try {
-    const response = await fetch(`${API_URL}/attendance`, {
+    const response = await apiFetch(`${API_URL}/attendance`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -1809,7 +1915,7 @@ async function saveAttendance() {
     }
   } catch (error) {
     console.error('Error saving attendance:', error);
-    showError('Error saving attendance');
+    showError(error.message || 'Error saving attendance');
   }
 }
 
@@ -1822,7 +1928,7 @@ function updateVendorCategorySelects() {
   const defaultOptions = ['Supplier', 'Service Provider', 'Landlord', 'Utility', 'Other'];
   
   let html = defaultOptions.map(opt => `<option value="${opt}">${opt}</option>`).join('');
-  html += allData.vendorCategories.map(cat => `<option value="${cat.name}">${cat.name}</option>`).join('');
+  html += allData.vendorCategories.map(cat => `<option value="${esc(cat.name)}">${esc(cat.name)}</option>`).join('');
   
   select.innerHTML = html;
   if (currentVal) select.value = currentVal;
@@ -1841,7 +1947,7 @@ async function saveVendorCategory() {
   if (!name) { showError('Category name required'); return; }
 
   try {
-    const response = await fetch(`${API_URL}/vendor-categories`, {
+    const response = await apiFetch(`${API_URL}/vendor-categories`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name })
@@ -1856,7 +1962,7 @@ async function saveVendorCategory() {
       showError(err.error || 'Error adding category');
     }
   } catch (error) {
-    showError('Error adding category');
+    showError(error.message || 'Error adding category');
   }
 }
 
@@ -1864,8 +1970,8 @@ async function saveVendorCategory() {
 async function loadVendorsAndExpenses() {
   try {
     const [vendors, expenses] = await Promise.all([
-      fetch(`${API_URL}/vendors`).then(r => r.json()),
-      fetch(`${API_URL}/expenses`).then(r => r.json())
+      loadList('/vendors'),
+      loadList('/expenses')
     ]);
     allData.vendors = vendors;
     allData.expenses = expenses;
@@ -1896,12 +2002,12 @@ function loadVendorsPage() {
 
   tbody.innerHTML = filteredVendors.map(v => `
     <tr>
-      <td><strong>${v.name}</strong></td>
-      <td>${v.contactPerson || '-'}</td>
-      <td><span class="badge badge-info">${v.category || 'Other'}</span></td>
+      <td><strong>${esc(v.name)}</strong></td>
+      <td>${esc(v.contactPerson || '-')}</td>
+      <td><span class="badge badge-info">${esc(v.category || 'Other')}</span></td>
       <td>
-        <div style="font-size: 12px;">${v.email || ''}</div>
-        <div style="font-size: 12px; color: #888;">${v.phone || ''}</div>
+        <div style="font-size: 12px;">${esc(v.email || '')}</div>
+        <div style="font-size: 12px; color: #888;">${esc(v.phone || '')}</div>
       </td>
       <td>
         <button class="btn-secondary btn-small" onclick="editVendor('${v.id}')">Edit</button>
@@ -1936,7 +2042,7 @@ async function saveVendor() {
   };
 
   try {
-    const response = await fetch(`${API_URL}/vendors`, {
+    const response = await apiFetch(`${API_URL}/vendors`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -1949,19 +2055,19 @@ async function saveVendor() {
       showMessage('✓ Vendor added');
     }
   } catch (error) {
-    showError('Error saving vendor');
+    showError(error.message || 'Error saving vendor');
   }
 }
 
 async function deleteVendor(id) {
   if (!confirm('Are you sure you want to delete this vendor?')) return;
   try {
-    await fetch(`${API_URL}/vendors/${id}`, { method: 'DELETE' });
+    await apiFetch(`${API_URL}/vendors/${id}`, { method: 'DELETE' });
     await loadVendorsAndExpenses();
     populateSelects();
     showMessage('✓ Vendor deleted');
   } catch (error) {
-    showError('Error deleting vendor');
+    showError(error.message || 'Error deleting vendor');
   }
 }
 
@@ -2003,12 +2109,12 @@ function loadExpensesPage() {
   tbody.innerHTML = filtered.map(e => `
     <tr>
       <td>${new Date(e.expenseDate).toLocaleDateString()}</td>
-      <td><span style="font-family: monospace; font-size: 11px;">${e.expenseNo}</span></td>
-      <td><span class="badge badge-info">${e.category}</span></td>
-      <td><strong>${e.vendorName || '-'}</strong></td>
-      <td>${e.description || '-'}</td>
+      <td><span style="font-family: monospace; font-size: 11px;">${esc(e.expenseNo)}</span></td>
+      <td><span class="badge badge-info">${esc(e.category)}</span></td>
+      <td><strong>${esc(e.vendorName || '-')}</strong></td>
+      <td>${esc(e.description || '-')}</td>
       <td style="font-weight: 700;">₹${e.totalAmount.toFixed(2)}</td>
-      <td><span class="badge ${e.status === 'Paid' ? 'badge-success' : 'badge-warning'}">${e.status}</span></td>
+      <td><span class="badge ${e.status === 'Paid' ? 'badge-success' : 'badge-warning'}">${esc(e.status)}</span></td>
       <td>
         <button class="btn-danger btn-small" onclick="deleteExpense('${e.id}')">Delete</button>
       </td>
@@ -2028,7 +2134,7 @@ function calculateExpenseTotal() {
 function showAddExpenseModal() {
   const vendorSelect = document.getElementById('expenseVendor');
   vendorSelect.innerHTML = '<option value="">Select Vendor</option>' + 
-    allData.vendors.map(v => `<option value="${v.id}">${v.name}</option>`).join('');
+    allData.vendors.map(v => `<option value="${v.id}">${esc(v.name)}</option>`).join('');
 
   document.getElementById('expenseDate').valueAsDate = new Date();
   document.getElementById('expenseAmount').value = '';
@@ -2056,7 +2162,7 @@ async function saveExpense() {
   };
 
   try {
-    const response = await fetch(`${API_URL}/expenses`, {
+    const response = await apiFetch(`${API_URL}/expenses`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -2068,20 +2174,20 @@ async function saveExpense() {
       showMessage('✓ Expense recorded');
     }
   } catch (error) {
-    showError('Error saving expense');
+    showError(error.message || 'Error saving expense');
   }
 }
 
 async function deleteExpense(id) {
   if (!confirm('Are you sure you want to delete this expense?')) return;
   try {
-    const response = await fetch(`${API_URL}/expenses/${id}`, { method: 'DELETE' });
+    const response = await apiFetch(`${API_URL}/expenses/${id}`, { method: 'DELETE' });
     if (response.ok) {
       await loadVendorsAndExpenses();
       showMessage('✓ Expense deleted');
     }
   } catch (error) {
-    showError('Error deleting expense');
+    showError(error.message || 'Error deleting expense');
   }
 }
 
@@ -2137,7 +2243,7 @@ async function saveCustomer() {
   };
 
   try {
-    await fetch(`${API_URL}/customers`, {
+    await apiFetch(`${API_URL}/customers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -2146,7 +2252,7 @@ async function saveCustomer() {
     await loadAllData();
     showMessage('✓ Customer added');
   } catch (error) {
-    showError('Error saving customer');
+    showError(error.message || 'Error saving customer');
   }
 }
 
@@ -2168,10 +2274,10 @@ function loadCustomersPage() {
 
   tbody.innerHTML = filteredCustomers.map(c => `
     <tr>
-      <td>${c.name}</td>
-      <td>${c.email || '-'}</td>
-      <td>${c.phone || '-'}</td>
-      <td>${c.city || '-'}</td>
+      <td>${esc(c.name)}</td>
+      <td>${esc(c.email || '-')}</td>
+      <td>${esc(c.phone || '-')}</td>
+      <td>${esc(c.city || '-')}</td>
       <td>
         <button class="btn-secondary btn-small" onclick="editCustomer('${c.id}')">Edit</button>
         <button class="btn-danger btn-small" onclick="deleteCustomer('${c.id}')">Delete</button>
@@ -2183,37 +2289,37 @@ function loadCustomersPage() {
 async function deleteCustomer(id) {
   if (!confirm('Delete customer?')) return;
   try {
-    await fetch(`${API_URL}/customers/${id}`, { method: 'DELETE' });
+    await apiFetch(`${API_URL}/customers/${id}`, { method: 'DELETE' });
     await loadAllData();
     showMessage('✓ Customer deleted');
   } catch (error) {
-    showError('Error deleting customer');
+    showError(error.message || 'Error deleting customer');
   }
 }
 
 // ============ DASHBOARD ============
 async function loadDashboard() {
   try {
-    const stats = await fetch(`${API_URL}/dashboard/stats`).then(r => r.json());
-    const report = await fetch(`${API_URL}/reports/dashboard`).then(r => r.json());
-    const inventory = await fetch(`${API_URL}/reports/inventory`).then(r => r.json());
+    const stats = await apiFetch(`${API_URL}/dashboard/stats`).then(r => r.json());
+    const report = await apiFetch(`${API_URL}/reports/dashboard`).then(r => r.json());
+    const inventory = await apiFetch(`${API_URL}/reports/inventory`).then(r => r.json());
 
     // Calculate 30d ranges
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
-    const last30dInvoices = allData.invoices.filter(i => new Date(i.invoiceDate || i.createdAt) > thirtyDaysAgo);
+    const last30dInvoices = allData.invoices.filter(i =>
+      i.status === 'Paid' && parseDbDate(i.invoiceDate || i.createdAt) > thirtyDaysAgo);
     const revenue30d = last30dInvoices.reduce((sum, i) => sum + (i.total || 0), 0);
     const salesCount30d = last30dInvoices.length || 0;
 
-    // Calculate profit from product sales: (sell price - cost price) * quantity
+    // Profit from product sales: (sell price - cost price) * quantity, less the bill's discount
     let profitFromSales = 0;
     last30dInvoices.forEach(invoice => {
       const items = invoice.items || [];
+      profitFromSales -= invoice.discount || 0;
       items.forEach(item => {
-        // Find the product to get cost price
-        const product = allData.products.find(p => p.id === item.productId);
-        const costPrice = product?.cost || 0;
+        const costPrice = item.cost || 0;
         const sellPrice = item.price || 0;
         const quantity = item.quantity || 0;
         
@@ -2230,7 +2336,7 @@ async function loadDashboard() {
     // Total profit = profit from sales - expenses
     const profit30d = profitFromSales - totalExpenses30d;
 
-    document.getElementById('dashInvoices').textContent = stats.pendingInvoices + (allData.invoices.filter(i => i.status === 'Paid').length) || 0;
+    document.getElementById('dashInvoices').textContent = allData.invoices.length;
     document.getElementById('dashRevenue').textContent = `₹${revenue30d.toFixed(2)}`;
     document.getElementById('dashSalesCount').textContent = salesCount30d;
     document.getElementById('dashProducts').textContent = stats.totalProducts || 0;
@@ -2260,11 +2366,11 @@ async function loadDashboard() {
         return `
           <div class=\"low-stock-item ${isCritical ? 'critical' : ''}\">
             <div>
-              <div class=\"low-name\">${p.name}</div>
-              <div class=\"low-meta\">Stock ${p.stock}/${p.minStock} • ${(p.category || 'General')}</div>
+              <div class=\"low-name\">${esc(p.name)}</div>
+              <div class=\"low-meta\">Stock ${esc(p.stock)}/${esc(p.minStock)} • ${esc((p.category || 'General'))}</div>
               <div class=\"low-progress\"><span style=\"width:${pct}%\"></span></div>
             </div>
-            <div class=\"low-badge\">${p.stock === 0 ? 'Out' : 'Reorder'}</div>
+            <div class=\"low-badge\">${p.stock <= 0 ? 'Out' : 'Reorder'}</div>
           </div>
         `;
       }).join('');
@@ -2280,7 +2386,7 @@ async function loadDashboard() {
     }
 
     // Revenue chart
-    const monthly = await fetch(`${API_URL}/dashboard/monthly`).then(r => r.json());
+    const monthly = await apiFetch(`${API_URL}/dashboard/monthly`).then(r => r.json());
     drawRevenueChart(monthly);
   } catch (error) {
     console.error('Error loading dashboard:', error);
@@ -2334,18 +2440,18 @@ function showReportTab(tab) {
 
 async function loadSalesReport() {
   try {
-    const salesData = await fetch(`${API_URL}/reports/sales`).then(r => r.json());
+    const salesData = await apiFetch(`${API_URL}/reports/sales`).then(r => r.json());
     const summary = document.getElementById('salesSummary');
     
     summary.innerHTML = `
       <div style="margin-bottom: 12px;">Total Revenue: <strong>₹${salesData.totalRevenue.toFixed(2)}</strong></div>
       <div style="margin-bottom: 12px;">Revenue by Status:</div>
       <ul style="margin-left: 20px; margin-bottom: 12px;">
-        ${Object.entries(salesData.revenueByStatus).map(([status, rev]) => `<li>${status}: ₹${rev.toFixed(2)}</li>`).join('')}
+        ${Object.entries(salesData.revenueByStatus).map(([status, rev]) => `<li>${esc(status)}: ₹${rev.toFixed(2)}</li>`).join('')}
       </ul>
       <div style="margin-bottom: 12px;">Top Products:</div>
       <ul style="margin-left: 20px;">
-        ${salesData.topProducts.map(p => `<li>${p.name}: ₹${p.revenue.toFixed(2)} (${p.quantity} units)</li>`).join('')}
+        ${salesData.topProducts.map(p => `<li>${esc(p.name)}: ₹${p.revenue.toFixed(2)} (${esc(p.quantity)} units)</li>`).join('')}
       </ul>
     `;
     
@@ -2391,7 +2497,7 @@ function drawDailySalesChart(data) {
 
 async function loadInventoryReport() {
   try {
-    const inventory = await fetch(`${API_URL}/reports/inventory`).then(r => r.json());
+    const inventory = await apiFetch(`${API_URL}/reports/inventory`).then(r => r.json());
     
     document.getElementById('totalInvValue').textContent = `₹${inventory.inventoryValue?.toFixed(2) || '0'}`;
     
@@ -2401,7 +2507,7 @@ async function loadInventoryReport() {
       <div style="margin-bottom: 12px; color: #e74c3c;">Low Stock Products: <strong>${inventory.lowStockProducts.length}</strong></div>
       <div style="margin-bottom: 12px;">Inventory by Category:</div>
       <ul style="margin-left: 20px;">
-        ${inventory.productsByCategory.map(c => `<li>${c.category || 'Uncategorized'}: ${c.stock} units (${c.count} types)</li>`).join('')}
+        ${inventory.productsByCategory.map(c => `<li>${esc(c.category || 'Uncategorized')}: ${esc(c.stock)} units (${c.count} types)</li>`).join('')}
       </ul>
     `;
   } catch (error) {
@@ -2538,7 +2644,7 @@ function loadUsersSection() {
 
   const roleSelect = document.getElementById('newUserRole');
   if (roleSelect) {
-    roleSelect.innerHTML = roles.map(role => `<option value="${role.id}">${role.name}</option>`).join('') || '<option value="">No role</option>';
+    roleSelect.innerHTML = roles.map(role => `<option value="${role.id}">${esc(role.name)}</option>`).join('') || '<option value="">No role</option>';
   }
 
   const tbody = document.getElementById('usersTableBody');
@@ -2551,10 +2657,10 @@ function loadUsersSection() {
       const statusBadge = `<span class="status-badge"><span class="status-dot ${isActive ? 'status-active' : 'status-inactive'}"></span>${isActive ? 'Active' : 'Inactive'}</span>`;
 
       return `<tr>
-        <td>${user.username || ''}</td>
-        <td>${user.fullName || ''}</td>
-        <td>${user.email || ''}</td>
-        <td>${role?.name || 'Unknown'}</td>
+        <td>${esc(user.username || '')}</td>
+        <td>${esc(user.fullName || '')}</td>
+        <td>${esc(user.email || '')}</td>
+        <td>${esc(role?.name || 'Unknown')}</td>
         <td>${statusBadge}</td>
         <td style="display:flex; gap:6px; flex-wrap:wrap;">
           <button class="btn-small btn-secondary" onclick="editUser('${user.id}')">Edit</button>
@@ -2583,7 +2689,7 @@ async function createUser() {
   }
 
   try {
-    const response = await fetch(`${API_URL}/users`, {
+    const response = await apiFetch(`${API_URL}/users`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password, fullName, email, roleId })
@@ -2604,7 +2710,7 @@ async function createUser() {
     }
   } catch (error) {
     console.error('Error creating user:', error);
-    showError('Error creating user');
+    showError(error.message || 'Error creating user');
   }
 }
 
@@ -2623,7 +2729,7 @@ async function editUser(userId) {
   // Populate role dropdown
   const roleSelect = document.getElementById('editUserRole');
   roleSelect.innerHTML = allData.roles.map(role => 
-    `<option value="${role.id}" ${role.id === user.roleId ? 'selected' : ''}>${role.name}</option>`
+    `<option value="${role.id}" ${role.id === user.roleId ? 'selected' : ''}>${esc(role.name)}</option>`
   ).join('');
 
   openModal('editUserModal');
@@ -2642,7 +2748,7 @@ async function updateUser() {
   }
 
   try {
-    const response = await fetch(`${API_URL}/users/${id}`, {
+    const response = await apiFetch(`${API_URL}/users/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, fullName, email, roleId })
@@ -2659,17 +2765,25 @@ async function updateUser() {
     }
   } catch (error) {
     console.error('Error updating user:', error);
-    showError('Error updating user');
+    showError(error.message || 'Error updating user');
+  }
+}
+
+async function deleteUser(id) {
+  const user = allData.users.find(u => u.id === id);
+  if (!confirm(`Are you sure you want to delete user "${user?.username}"? This action cannot be undone.`)) return;
+  try {
+    await apiFetch(`${API_URL}/users/${id}`, { method: 'DELETE' });
+    closeModal('editUserModal');
+    await loadAllData();
+    showMessage('✓ User deleted');
+  } catch (error) {
+    showError(error.message || 'Error deleting user');
   }
 }
 
 function deleteUserWithConfirm() {
-  const id = document.getElementById('editUserId').value;
-  const user = allData.users.find(u => u.id === id);
-  if (confirm(`Are you sure you want to delete user "${user?.username}"? This action cannot be undone.`)) {
-    deleteUser(id);
-    closeModal('editUserModal');
-  }
+  deleteUser(document.getElementById('editUserId').value);
 }
 
 async function changePassword(userId) {
@@ -2680,7 +2794,7 @@ async function changePassword(userId) {
   }
 
   document.getElementById('changePasswordUserId').value = userId;
-  document.getElementById('newUserPassword').value = '';
+  document.getElementById('changedUserPassword').value = '';
   document.getElementById('confirmUserPassword').value = '';
 
   openModal('changePasswordModal');
@@ -2688,7 +2802,7 @@ async function changePassword(userId) {
 
 async function updateUserPassword() {
   const userId = document.getElementById('changePasswordUserId').value;
-  const newPassword = document.getElementById('newUserPassword').value;
+  const newPassword = document.getElementById('changedUserPassword').value;
   const confirmPassword = document.getElementById('confirmUserPassword').value;
 
   if (!newPassword || !confirmPassword) {
@@ -2702,7 +2816,7 @@ async function updateUserPassword() {
   }
 
   try {
-    const response = await fetch(`${API_URL}/users/${userId}/change-password`, {
+    const response = await apiFetch(`${API_URL}/users/${userId}/change-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ newPassword })
@@ -2717,7 +2831,7 @@ async function updateUserPassword() {
     }
   } catch (error) {
     console.error('Error changing password:', error);
-    showError('Error changing password');
+    showError(error.message || 'Error changing password');
   }
 }
 
@@ -2742,17 +2856,17 @@ async function saveSettings() {
   };
 
   try {
-    await fetch(`${API_URL}/settings`, {
+    const result = await apiFetch(`${API_URL}/settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(settings)
-    });
-    allData.settings = settings;
+    }).then(r => r.json());
+    allData.settings = { ...settings, ...result.settings };
     applyDefaultTaxToPOS();
     updateSidebarFromSettings();
     showMessage('✓ Settings saved');
   } catch (error) {
-    showError('Error saving settings');
+    showError(error.message || 'Error saving settings');
   }
 }
 
@@ -2794,11 +2908,10 @@ async function confirmResetDatabase() {
   }
   
   try {
-    const response = await fetch(`${API_URL}/reset-database`, {
+    const response = await apiFetch(`${API_URL}/reset-database`, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
-        'X-User-Role': currentUser?.roleName || 'admin'
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({ adminPassword })
     });
@@ -2820,7 +2933,7 @@ async function confirmResetDatabase() {
     }
   } catch (error) {
     console.error('Error resetting database:', error);
-    showError('Error resetting database');
+    showError(error.message || 'Error resetting database');
   }
 }
 
@@ -2837,7 +2950,7 @@ function updateSidebarFromSettings() {
   
   if (logoBox) {
     if (logoUrl) {
-      logoBox.innerHTML = `<img src="${logoUrl}" style="width: 100%; height: 100%; object-fit: contain;">`;
+      logoBox.innerHTML = `<img src="${esc(logoUrl)}" style="width: 100%; height: 100%; object-fit: contain;">`;
       logoBox.style.padding = '2px';
     } else {
       logoBox.textContent = logoText;
@@ -2853,7 +2966,7 @@ function populateSelects() {
   if (posCustSelect) {
     const currentVal = posCustSelect.value;
     posCustSelect.innerHTML = '<option value="">Walk-in Customer</option>' + 
-      allData.customers.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+      allData.customers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
     posCustSelect.value = currentVal;
   }
 
@@ -2885,11 +2998,10 @@ function populateSelects() {
   const paySelect = document.getElementById('paymentInvoice');
   if (paySelect) {
     paySelect.innerHTML = '<option value="">Select Invoice</option>';
-    allData.invoices.filter(i => i.status !== 'Paid').forEach(inv => {
+    allData.invoices.filter(inv => !isSettled(inv)).forEach(inv => {
       const opt = document.createElement('option');
       opt.value = inv.id;
-      const cust = allData.customers.find(c => c.id === inv.customerId);
-      opt.textContent = `${inv.invoiceNo} - ${cust?.name || 'Unknown'} (₹${inv.total})`;
+      opt.textContent = `${inv.invoiceNo} - ${inv.customerName || 'Walk-in Customer'} (₹${inv.total})`;
       paySelect.appendChild(opt);
     });
   }
@@ -2899,7 +3011,7 @@ function populateSelects() {
   if (expVendorFilter) {
     const currentVal = expVendorFilter.value;
     expVendorFilter.innerHTML = '<option value="all">All Vendors</option>' + 
-      allData.vendors.map(v => `<option value="${v.id}">${v.name}</option>`).join('');
+      allData.vendors.map(v => `<option value="${v.id}">${esc(v.name)}</option>`).join('');
     expVendorFilter.value = currentVal;
   }
 }
@@ -2942,7 +3054,7 @@ async function updateProduct() {
   };
 
   try {
-    await fetch(`${API_URL}/products/${id}`, {
+    await apiFetch(`${API_URL}/products/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -2951,17 +3063,14 @@ async function updateProduct() {
     await loadAllData();
     showMessage('✓ Product updated');
   } catch (error) {
-    showError('Error updating product');
+    showError(error.message || 'Error updating product');
     console.error(error);
   }
 }
 
 function deleteProductWithConfirm() {
-  const id = document.getElementById('editProductId').value;
-  if (confirm('Are you sure you want to delete this product?')) {
-    deleteProduct(id);
-    closeModal('editProductModal');
-  }
+  deleteProduct(document.getElementById('editProductId').value);
+  closeModal('editProductModal');
 }
 
 // ============ EDIT CUSTOMER ============
@@ -2996,7 +3105,7 @@ async function updateCustomer() {
   };
 
   try {
-    await fetch(`${API_URL}/customers/${id}`, {
+    await apiFetch(`${API_URL}/customers/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -3005,17 +3114,14 @@ async function updateCustomer() {
     await loadAllData();
     showMessage('✓ Customer updated');
   } catch (error) {
-    showError('Error updating customer');
+    showError(error.message || 'Error updating customer');
     console.error(error);
   }
 }
 
 function deleteCustomerWithConfirm() {
-  const id = document.getElementById('editCustomerId').value;
-  if (confirm('Are you sure you want to delete this customer?')) {
-    deleteCustomer(id);
-    closeModal('editCustomerModal');
-  }
+  deleteCustomer(document.getElementById('editCustomerId').value);
+  closeModal('editCustomerModal');
 }
 
 // ============ EDIT SUPPLIER ============
@@ -3050,7 +3156,7 @@ async function updateSupplier() {
   };
 
   try {
-    await fetch(`${API_URL}/suppliers/${id}`, {
+    await apiFetch(`${API_URL}/suppliers/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -3059,17 +3165,14 @@ async function updateSupplier() {
     await loadAllData();
     showMessage('✓ Supplier updated');
   } catch (error) {
-    showError('Error updating supplier');
+    showError(error.message || 'Error updating supplier');
     console.error(error);
   }
 }
 
 function deleteSupplierWithConfirm() {
-  const id = document.getElementById('editSupplierId').value;
-  if (confirm('Are you sure you want to delete this supplier?')) {
-    deleteSupplier(id);
-    closeModal('editSupplierModal');
-  }
+  deleteSupplier(document.getElementById('editSupplierId').value);
+  closeModal('editSupplierModal');
 }
 
 // ============ EDIT STOCK MOVEMENT ============
@@ -3105,7 +3208,7 @@ async function updateStockMovement() {
   };
 
   try {
-    await fetch(`${API_URL}/stock-movements/${id}`, {
+    await apiFetch(`${API_URL}/stock-movements/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -3114,7 +3217,7 @@ async function updateStockMovement() {
     await loadAllData();
     showMessage('✓ Movement updated');
   } catch (error) {
-    showError('Error updating movement');
+    showError(error.message || 'Error updating movement');
     console.error(error);
   }
 }
@@ -3122,20 +3225,17 @@ async function updateStockMovement() {
 async function deleteStockMovement(id) {
   if (!confirm('Delete this movement?')) return;
   try {
-    await fetch(`${API_URL}/stock-movements/${id}`, { method: 'DELETE' });
+    await apiFetch(`${API_URL}/stock-movements/${id}`, { method: 'DELETE' });
     await loadAllData();
     showMessage('✓ Movement deleted');
   } catch (error) {
-    showError('Error deleting movement');
+    showError(error.message || 'Error deleting movement');
   }
 }
 
 function deleteStockMovementWithConfirm() {
-  const id = document.getElementById('editStockId').value;
-  if (confirm('Are you sure you want to delete this movement?')) {
-    deleteStockMovement(id);
-    closeModal('editStockModal');
-  }
+  deleteStockMovement(document.getElementById('editStockId').value);
+  closeModal('editStockModal');
 }
 
 // ============ INVOICE PREVIEW ============
@@ -3149,7 +3249,7 @@ function viewInvoice(invoiceId) {
   // Calculate paid amount from allData.payments
   const payments = allData.payments.filter(p => p.invoiceId === invoiceId);
   const paidAmount = invoice.status === 'Paid' ? (invoice.total || 0) : payments.reduce((sum, p) => sum + (p.amount || 0), 0);
-  const balance = invoice.status === 'Paid' ? 0 : (invoice.total || 0) - paidAmount;
+  const balance = isSettled(invoice) ? 0 : (invoice.total || 0) - paidAmount;
 
   // Prepare data for showInvoicePreview
   const previewData = {
@@ -3172,7 +3272,7 @@ function showInvoicePreview(saleData) {
   
   const items = saleData.items || posCart;
   const customer = allData.customers.find(c => c.id === saleData.customerId);
-  const customerName = customer ? customer.name : 'Walk-in Customer';
+  const customerName = customer?.name || saleData.customerName || 'Walk-in Customer';
   
   let subtotal = 0;
   let itemsHtml = '';
@@ -3183,10 +3283,10 @@ function showInvoicePreview(saleData) {
     const unit = item.unit || (allData.products.find(p => p.id === item.productId)?.unit) || 'Pieces';
     itemsHtml += `
       <tr>
-        <td style="padding: 8px;">${item.description || item.name}</td>
-        <td style="padding: 8px; text-align: center;">${item.quantity} ${unit}</td>
-        <td style="padding: 8px; text-align: right;">${currency}${item.price.toFixed(2)}</td>
-        <td style="padding: 8px; text-align: right;">${currency}${amount.toFixed(2)}</td>
+        <td style="padding: 8px;">${esc(item.description || item.name)}</td>
+        <td style="padding: 8px; text-align: center;">${esc(item.quantity)} ${esc(unit)}</td>
+        <td style="padding: 8px; text-align: right;">${esc(currency)}${item.price.toFixed(2)}</td>
+        <td style="padding: 8px; text-align: right;">${esc(currency)}${amount.toFixed(2)}</td>
       </tr>
     `;
   });
@@ -3197,28 +3297,33 @@ function showInvoicePreview(saleData) {
   const taxableAmount = Math.max(subtotal - discountClamped, 0);
   const taxRate = Number(saleData.taxRate ?? saleData.taxPercent ?? allData.settings?.taxRate ?? 0) || 0;
   const taxAmount = saleData.taxAmount !== undefined ? Number(saleData.taxAmount) : taxableAmount * (taxRate / 100);
-  const total = taxableAmount + taxAmount;
+  const total = saleData.total !== undefined ? Number(saleData.total) : taxableAmount + taxAmount;
   
   const paidAmount = saleData.status === 'Paid' ? total : (saleData.paidAmount || 0);
   const balance = saleData.status === 'Paid' ? 0 : (saleData.balance !== undefined ? saleData.balance : total - paidAmount);
 
-  const today = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  // Print the invoice's own date. Date-only invoices have no time to show.
+  const invoiceDate = saleData.invoiceDate || new Date().toISOString();
+  const today = parseDbDate(invoiceDate).toLocaleDateString('en-IN', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    ...(invoiceDate.length > 10 ? { hour: '2-digit', minute: '2-digit' } : {})
+  });
   const invoiceNo = saleData.invoiceNo || `${allData.settings.invoicePrefix || 'INV'}-${Date.now().toString().slice(-6)}`;
   
   content.innerHTML = `
     <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px;">
       <div style="text-align: left;">
-        <div style="font-size: 20px; font-weight: bold; color: #2c3e3a; text-transform: uppercase;">${allData.settings.businessName || 'Your Business Name'}</div>
+        <div style="font-size: 20px; font-weight: bold; color: #2c3e3a; text-transform: uppercase;">${esc(allData.settings.businessName || 'Your Business Name')}</div>
         <div style="font-size: 11px; color: #666; margin-top: 4px;">
-          ${allData.settings.businessAddress || 'Your Business Address'}<br>
-          Ph: ${allData.settings.businessPhone || 'Your Phone'} | ${allData.settings.businessEmail || 'Your Email'}
-          ${allData.settings.gstNumber ? `<br>GST No: ${allData.settings.gstNumber}` : ''}
+          ${esc(allData.settings.businessAddress || 'Your Business Address')}<br>
+          Ph: ${esc(allData.settings.businessPhone || 'Your Phone')} | ${esc(allData.settings.businessEmail || 'Your Email')}
+          ${allData.settings.gstNumber ? `<br>GST No: ${esc(allData.settings.gstNumber)}` : ''}
         </div>
         <div style="margin-top: 10px; font-size: 14px; font-weight: bold; color: #3bb89e;">INVOICE</div>
       </div>
       ${allData.settings.logo ? `
       <div style="text-align: right;">
-        <img src="${allData.settings.logo}" style="max-width: 100px; max-height: 100px; object-fit: contain;">
+        <img src="${esc(allData.settings.logo)}" style="max-width: 100px; max-height: 100px; object-fit: contain;">
       </div>
       ` : ''}
     </div>
@@ -3226,14 +3331,14 @@ function showInvoicePreview(saleData) {
     <div style="border-top: 1px solid #eee; border-bottom: 1px solid #eee; padding: 12px 0; margin: 15px 0; font-size: 11px; display: flex; justify-content: space-between; background: #fcfdfd;">
       <div>
         <div style="color: #888; text-transform: uppercase; font-size: 9px; margin-bottom: 2px;">Bill To</div>
-        <div style="font-size: 13px; font-weight: bold; color: #333;">${customerName}</div>
-        ${customer?.phone ? `<div>Ph: ${customer.phone}</div>` : ''}
-        ${customer?.city ? `<div>City: ${customer.city}</div>` : ''}
+        <div style="font-size: 13px; font-weight: bold; color: #333;">${esc(customerName)}</div>
+        ${customer?.phone ? `<div>Ph: ${esc(customer.phone)}</div>` : ''}
+        ${customer?.city ? `<div>City: ${esc(customer.city)}</div>` : ''}
       </div>
       <div style="text-align: right;">
-        <div>Invoice No: <strong>${invoiceNo}</strong></div>
+        <div>Invoice No: <strong>${esc(invoiceNo)}</strong></div>
         <div>Date: <strong>${today}</strong></div>
-        <div>Due Date: <strong>${saleData.dueDate || '-'}</strong></div>
+        <div>Due Date: <strong>${esc(saleData.dueDate || '-')}</strong></div>
       </div>
     </div>
     
@@ -3255,34 +3360,34 @@ function showInvoicePreview(saleData) {
       <div style="width: 250px; font-size: 11px;">
         <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
           <span>Subtotal:</span>
-          <span>${currency}${subtotal.toFixed(2)}</span>
+          <span>${esc(currency)}${subtotal.toFixed(2)}</span>
         </div>
         ${discountPercent > 0 ? `
         <div style="display: flex; justify-content: space-between; margin-bottom: 5px; color: #e74c3c;">
           <span>Discount (${Number(discountPercent).toFixed(2)}%):</span>
-          <span>-${currency}${discountClamped.toFixed(2)}</span>
+          <span>-${esc(currency)}${discountClamped.toFixed(2)}</span>
         </div>
         ` : ''}
         ${taxAmount > 0 ? `
         <div style="display: flex; justify-content: space-between; margin-bottom: 5px; color: #2d8c74;">
-          <span>${allData.settings?.taxName || 'Tax'} (${Number(taxRate).toFixed(2)}%):</span>
-          <span>${currency}${taxAmount.toFixed(2)}</span>
+          <span>${esc(allData.settings?.taxName || 'Tax')} (${Number(taxRate).toFixed(2)}%):</span>
+          <span>${esc(currency)}${taxAmount.toFixed(2)}</span>
         </div>
         ` : ''}
         <div style="display: flex; justify-content: space-between; border-top: 1px solid #eee; padding-top: 8px; font-weight: bold; font-size: 14px; color: #2c3e3a; margin-bottom: 10px;">
           <span>Total Amount:</span>
-          <span>${currency}${total.toFixed(2)}</span>
+          <span>${esc(currency)}${total.toFixed(2)}</span>
         </div>
         
         <div style="background: #f0faf7; padding: 10px; border-radius: 6px;">
           <div style="display: flex; justify-content: space-between; color: #27ae60; font-weight: 700; margin-bottom: 5px;">
             <span>Amount Paid:</span>
-            <span>${currency}${paidAmount.toFixed(2)}</span>
+            <span>${esc(currency)}${paidAmount.toFixed(2)}</span>
           </div>
           ${balance > 0 ? `
           <div style="display: flex; justify-content: space-between; color: #e74c3c; font-weight: 800; border-top: 1px solid rgba(0,0,0,0.05); padding-top: 5px;">
             <span>Balance Due:</span>
-            <span>${currency}${balance.toFixed(2)}</span>
+            <span>${esc(currency)}${balance.toFixed(2)}</span>
           </div>
           ` : ''}
         </div>
@@ -3291,7 +3396,7 @@ function showInvoicePreview(saleData) {
     
     <div style="margin-top: 30px; font-size: 10px; color: #666; border-top: 1px solid #eee; padding-top: 15px;">
       <div style="font-weight: bold; margin-bottom: 5px; color: #333;">Notes & Terms:</div>
-      <div style="line-height: 1.4;">${saleData.notes || 'Thank you for choosing ' + (allData.settings.businessName || 'our business') + ',visit again!'}</div>
+      <div style="line-height: 1.4;">${esc(saleData.notes || 'Thank you for choosing ' + (allData.settings.businessName || 'our business') + ',visit again!')}</div>
     </div>
     
     <div style="text-align: center; margin-top: 40px; padding-top: 15px; border-top: 1px dashed #ddd; font-size: 10px; color: #aaa;">
@@ -3357,7 +3462,7 @@ async function saveInvoiceFromPreview() {
       notes: window.currentInvoiceData.notes || 'POS Sale'
     };
 
-    await fetch(`${API_URL}/invoices`, {
+    await apiFetch(`${API_URL}/invoices`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(invoiceData)
@@ -3367,7 +3472,7 @@ async function saveInvoiceFromPreview() {
     await loadAllData();
     showMessage('✓ Invoice saved successfully');
   } catch (error) {
-    showError('Error saving invoice');
+    showError(error.message || 'Error saving invoice');
     console.error(error);
   }
 }
@@ -3381,7 +3486,7 @@ function resetInactivityTimer() {
   }
   inactivityTimeoutId = setTimeout(() => {
     showError('Auto logout: No activity for 5 minutes');
-    logout();
+    logout(true);
   }, INACTIVITY_LIMIT_MS);
 }
 
@@ -3406,7 +3511,6 @@ function stopInactivityMonitoring() {
 
 window.addEventListener('load', async () => {
   await init();
-  startInactivityMonitoring();
 });
 
 window.addEventListener('popstate', () => {

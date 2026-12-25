@@ -18,6 +18,22 @@
       </div>
       <button type="submit" class="login-btn" id="loginBtn">Login to System</button>
     </form>
+    <form id="forcePasswordForm" onsubmit="handleForcePasswordChange(event)" style="display: none;">
+      <p style="margin-bottom: 14px; font-size: 13px;">Set a new password before you continue (at least 8 characters).</p>
+      <div class="login-input-group">
+        <label for="forceCurrentPassword">Current password</label>
+        <input type="password" id="forceCurrentPassword" required autocomplete="current-password">
+      </div>
+      <div class="login-input-group">
+        <label for="forceNewPassword">New password</label>
+        <input type="password" id="forceNewPassword" required minlength="8" autocomplete="new-password">
+      </div>
+      <div class="login-input-group">
+        <label for="forceConfirmPassword">Confirm new password</label>
+        <input type="password" id="forceConfirmPassword" required minlength="8" autocomplete="new-password">
+      </div>
+      <button type="submit" class="login-btn">Change password</button>
+    </form>
     <div class="login-footer">
       <p>&copy; 2024 Prakash Business System</p>
     </div>

@@ -3,11 +3,12 @@ Prakash Invoice System - Advanced POS & Billing System
 Complete business management suite with 10 advanced features
 Includes: Discounts, Loyalty, Barcode, Multi-location, User Roles, Subscriptions, 
 Expenses, Purchase Orders, Returns, Advanced Analytics
-Requires: Python 3.x, Flask, Flask-CORS, SQLite3
+Requires: Python 3.x, Flask, SQLite3
 Install: pip install -r requirements.txt
 """
 
 import os
+import re
 import sys
 import io
 import webbrowser
@@ -19,11 +20,9 @@ import sqlite3
 import json
 from datetime import datetime, timedelta
 import uuid
-from decimal import Decimal
-from functools import wraps
 
-from flask import render_template
-from werkzeug.security import generate_password_hash, check_password_hash
+from flask import current_app, g, render_template
+from werkzeug.security import generate_password_hash
 
 try:
     from .database import (
@@ -33,7 +32,11 @@ try:
         get_static_dir,
         get_templates_dir,
         init_database,
+        reset_database as reset_all_data,
     )
+    from . import sales
+    from .errors import BusinessError
+    from .security import check_new_password, init_security, password_matches, public_user, set_password
 except ImportError:
     from database import (
         get_db_connection as get_db_from_module,
@@ -42,7 +45,11 @@ except ImportError:
         get_static_dir,
         get_templates_dir,
         init_database,
+        reset_database as reset_all_data,
     )
+    import sales
+    from errors import BusinessError
+    from security import check_new_password, init_security, password_matches, public_user, set_password
 
 # Fix Unicode encoding for Windows console
 try:
@@ -55,6 +62,8 @@ except Exception:
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 BASE_DIR = get_project_root()
 APP_PORT = 5000
+# Only this computer by default. Set PBS_HOST=0.0.0.0 to allow other devices on the network.
+APP_HOST = os.environ.get('PBS_HOST', '127.0.0.1')
 
 DATABASE_FILE = get_db_path()
 TEMPLATES_DIR = get_templates_dir()
@@ -81,6 +90,10 @@ PAGE_ROUTES = {
     'settings': '/settings',
 }
 
+LOGO_PATTERN = re.compile(r'data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*')
+MAX_LOGO_LENGTH = 2_800_000  # a 2 MB image in base64
+
+
 def find_available_port(start_port=5000, max_attempts=10):
     """Find an available port starting from start_port"""
     import socket
@@ -88,7 +101,7 @@ def find_available_port(start_port=5000, max_attempts=10):
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("0.0.0.0", port))
+            sock.bind((APP_HOST, port))
             sock.close()
             return port
         except OSError:
@@ -126,63 +139,13 @@ def clean_settings_payload(settings):
 
 def create_app():
     """Create the unified Flask backend and frontend application."""
-    try:
-        from flask import Flask, request, jsonify, send_file
-        from flask_cors import CORS
-    except ImportError:
-        print("WARNING: Flask not installed. Installing dependencies...")
-        os.system(f"{sys.executable} -m pip install flask flask-cors --quiet")
-        from flask import Flask, request, jsonify, send_file
-        from flask_cors import CORS
+    from flask import Flask, request, jsonify, send_file
 
     # Initialize database
     init_database()
 
     app = Flask(__name__, template_folder=TEMPLATES_DIR, static_folder=STATIC_DIR, static_url_path="/static")
-    CORS(app, resources={r"/api/*": {"origins": "*"}})
-
-    @app.route('/api/login', methods=['POST'])
-    def login():
-        data = request.get_json()
-        username = data.get('username')
-        password = data.get('password')
-        
-        if not username or not password:
-            return jsonify({'success': False, 'message': 'Username and password required'}), 400
-
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute('''
-            SELECT u.*, ur.name as roleName
-            FROM Users u
-            LEFT JOIN UserRoles ur ON u.roleId = ur.id
-            WHERE u.username = ? AND u.isActive = 1
-        ''', (username,))
-        user = cursor.fetchone()
-
-        if not user:
-            conn.close()
-            return jsonify({'success': False, 'message': 'Invalid username or password'}), 401
-
-        user_dict = row_to_dict(user)
-        stored_password = user_dict.get('password', '')
-
-        # Supports legacy plain password and secure hashed password (pbkdf2, sha256, scrypt)
-        valid_password = False
-        if stored_password:
-            if stored_password.startswith('pbkdf2:') or stored_password.startswith('sha256:') or stored_password.startswith('scrypt:'):
-                valid_password = check_password_hash(stored_password, password)
-            else:
-                valid_password = (stored_password == password)
-
-        if not valid_password:
-            conn.close()
-            return jsonify({'success': False, 'message': 'Invalid username or password'}), 401
-
-        # Remove password from response
-        user_dict.pop('password', None)
-        conn.close()
-        return jsonify({'success': True, 'user': user_dict})
+    init_security(app)
 
     def render_frontend(page_name='dashboard'):
         return render_template(
@@ -251,41 +214,6 @@ def create_app():
     def settings_page():
         return render_frontend('settings')
 
-    # Role-based access control helpers
-    ROLE_PERMISSIONS = {
-        'admin': {'add_user', 'delete_any', 'add_product', 'manage_all'},
-        'manager': {'delete_any', 'add_product', 'manage_all'},
-        'warehouse': {'add_product'},
-        'accountant': {'add_product', 'manage_all'},
-        'cashier': set()
-    }
-
-    def get_request_role():
-        role = request.headers.get('X-User-Role', '').strip().lower()
-        if not role:
-            role = request.args.get('role', '').strip().lower()
-        if not role:
-            role = 'admin'  # Default to admin if no role provided
-        return role
-
-    def require_permission(action):
-        def decorator(func):
-            @wraps(func)
-            def wrapper(*args, **kwargs):
-                role = get_request_role()
-                if not role:
-                    return jsonify({'success': False, 'error': 'You dont have access for this action'}), 403
-
-                if role not in ROLE_PERMISSIONS:
-                    return jsonify({'success': False, 'error': 'You dont have access for this action'}), 403
-
-                if action not in ROLE_PERMISSIONS[role] and 'manage_all' not in ROLE_PERMISSIONS[role]:
-                    return jsonify({'success': False, 'error': 'You dont have access for this action'}), 403
-
-                return func(*args, **kwargs)
-            return wrapper
-        return decorator
-
     # ==================== SETTINGS ====================
     @app.route('/api/settings', methods=['GET'])
     def get_settings():
@@ -301,12 +229,16 @@ def create_app():
     @app.route('/api/settings', methods=['POST'])
     def update_settings():
         data = request.get_json()
+        logo = data.get('logo') or ''
+        if logo and (not LOGO_PATTERN.fullmatch(logo) or len(logo) > MAX_LOGO_LENGTH):
+            raise BusinessError('Logo must be a PNG, JPG, GIF or WebP image under 2 MB')
+        tax_rate = float(sales.number(data.get('taxRate') or 0, 'Tax rate', maximum=100))
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute('''
             UPDATE Settings SET
             businessName = ?, businessEmail = ?, businessPhone = ?,
-            businessAddress = ?, invoicePrefix = ?, currency = ?,
+            businessAddress = ?, invoicePrefix = ?, currency = ?, logo = ?,
             taxRate = ?, taxName = ?, gstNumber = ?,
             enableLoyalty = ?, enableSubscriptions = ?, enableExpenses = ?,
             updatedAt = CURRENT_TIMESTAMP
@@ -318,7 +250,8 @@ def create_app():
             data.get('businessAddress', ''),
             data.get('invoicePrefix', 'INV'),
             data.get('currency', '₹'),
-            float(data.get('taxRate') or 0),
+            logo,
+            tax_rate,
             data.get('taxName', 'Tax'),
             data.get('gstNumber', ''),
             data.get('enableLoyalty', 1),
@@ -397,22 +330,35 @@ def create_app():
             WHERE u.isActive = 1
             ORDER BY u.fullName
         ''')
-        users = rows_to_list(cursor.fetchall())
+        users = [public_user(row) for row in cursor.fetchall()]
         conn.close()
         return jsonify(users)
 
+    def require_other_admin(cursor, user_id):
+        """Refuse a change that would leave the system without an admin."""
+        cursor.execute('''
+            SELECT u.id FROM Users u JOIN UserRoles r ON u.roleId = r.id
+            WHERE r.name = 'admin' AND u.isActive = 1
+        ''')
+        if [row['id'] for row in cursor.fetchall()] == [user_id]:
+            raise BusinessError('This is the only admin. Make another user admin first.')
+
     @app.route('/api/users', methods=['POST'])
-    @require_permission('add_user')
     def create_user():
         data = request.get_json()
         username = (data.get('username') or '').strip()
-        password = (data.get('password') or '').strip()
+        password = data.get('password')
 
-        if not username or not password:
-            return jsonify({'success': False, 'message': 'Username and password are required'}), 400
+        if not username:
+            raise BusinessError('Username is required')
+        check_new_password(password)
 
         conn = get_db_connection()
         cursor = conn.cursor()
+
+        if not cursor.execute('SELECT 1 FROM UserRoles WHERE id = ?', (data.get('roleId'),)).fetchone():
+            conn.close()
+            raise BusinessError('Select a role')
 
         cursor.execute('SELECT 1 FROM Users WHERE username = ?', (username,))
         if cursor.fetchone():
@@ -434,62 +380,60 @@ def create_app():
             LEFT JOIN UserRoles ur ON u.roleId = ur.id
             WHERE u.id = ?
         ''', (user_id,))
-        user = row_to_dict(cursor.fetchone())
+        user = public_user(cursor.fetchone())
         conn.close()
         return jsonify({'success': True, 'user': user})
 
     @app.route('/api/users/<user_id>', methods=['PUT'])
-    @require_permission('add_user')
     def update_user(user_id):
         data = request.get_json()
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute('''
-            UPDATE Users SET
-            username = ?, fullName = ?, email = ?, roleId = ?, locationId = ?,
-            updatedAt = CURRENT_TIMESTAMP
-            WHERE id = ?
-        ''', (data.get('username'), data.get('fullName'), data.get('email'),
-              data.get('roleId'), data.get('locationId'), user_id))
-        conn.commit()
-        cursor.execute('''
-            SELECT u.*, ur.name as roleName
-            FROM Users u
-            LEFT JOIN UserRoles ur ON u.roleId = ur.id
-            WHERE u.id = ?
-        ''', (user_id,))
-        user = row_to_dict(cursor.fetchone())
-        conn.close()
+        username = (data.get('username') or '').strip()
+        if not username:
+            raise BusinessError('Username is required')
+        with sales.transaction() as cursor:
+            role = cursor.execute('SELECT name FROM UserRoles WHERE id = ?', (data.get('roleId'),)).fetchone()
+            if not role:
+                raise BusinessError('Select a role')
+            if role['name'] != 'admin':
+                require_other_admin(cursor, user_id)
+            if cursor.execute('SELECT 1 FROM Users WHERE username = ? AND id != ?', (username, user_id)).fetchone():
+                raise BusinessError('Username already exists', 409)
+            cursor.execute('''
+                UPDATE Users SET
+                username = ?, fullName = ?, email = ?, roleId = ?,
+                locationId = COALESCE(?, locationId), updatedAt = CURRENT_TIMESTAMP
+                WHERE id = ? AND isActive = 1
+            ''', (username, data.get('fullName'), data.get('email'),
+                  data.get('roleId'), data.get('locationId'), user_id))
+            if not cursor.rowcount:
+                raise BusinessError('User not found', 404)
+            cursor.execute('''
+                SELECT u.*, ur.name as roleName
+                FROM Users u
+                LEFT JOIN UserRoles ur ON u.roleId = ur.id
+                WHERE u.id = ?
+            ''', (user_id,))
+            user = public_user(cursor.fetchone())
         return jsonify({'success': True, 'user': user})
 
     @app.route('/api/users/<user_id>', methods=['DELETE'])
-    @require_permission('add_user')
     def delete_user(user_id):
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        # Soft delete by setting isActive to 0
-        cursor.execute('UPDATE Users SET isActive = 0, updatedAt = CURRENT_TIMESTAMP WHERE id = ?', (user_id,))
-        conn.commit()
-        conn.close()
+        if user_id == g.user['id']:
+            raise BusinessError('You cannot delete your own account')
+        with sales.transaction() as cursor:
+            require_other_admin(cursor, user_id)
+            # Soft delete by setting isActive to 0
+            cursor.execute('UPDATE Users SET isActive = 0, updatedAt = CURRENT_TIMESTAMP WHERE id = ?', (user_id,))
         return jsonify({'success': True})
 
     @app.route('/api/users/<user_id>/change-password', methods=['POST'])
-    @require_permission('add_user')
     def change_user_password(user_id):
-        data = request.get_json()
-        new_password = data.get('newPassword')
-        if not new_password:
-            return jsonify({'success': False, 'message': 'New password is required'}), 400
-        
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        hashed_password = generate_password_hash(new_password)
-        cursor.execute('''
-            UPDATE Users SET password = ?, updatedAt = CURRENT_TIMESTAMP
-            WHERE id = ?
-        ''', (hashed_password, user_id))
-        conn.commit()
-        conn.close()
+        new_password = request.get_json().get('newPassword')
+        check_new_password(new_password)
+        hashed = set_password(user_id, new_password)
+        if user_id == g.user['id']:
+            # Changing the password ends old sessions; keep this one logged in
+            current_app.extensions['pbs_start_session'](user_id, hashed)
         return jsonify({'success': True})
 
     # ==================== CUSTOMERS ====================
@@ -497,7 +441,7 @@ def create_app():
     def get_customers():
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM Customers ORDER BY name')
+        cursor.execute('SELECT * FROM Customers WHERE isActive = 1 ORDER BY name')
         customers = rows_to_list(cursor.fetchall())
         conn.close()
         return jsonify(customers)
@@ -527,7 +471,7 @@ def create_app():
         cursor.execute('''
             UPDATE Customers SET
             name = ?, email = ?, phone = ?, city = ?, address = ?,
-            loyaltyTier = ?, updatedAt = CURRENT_TIMESTAMP
+            loyaltyTier = COALESCE(?, loyaltyTier), updatedAt = CURRENT_TIMESTAMP
             WHERE id = ?
         ''', (data.get('name'), data.get('email'), data.get('phone'),
               data.get('city'), data.get('address'), data.get('loyaltyTier'), customer_id))
@@ -537,27 +481,42 @@ def create_app():
         conn.close()
         return jsonify({'success': True, 'customer': customer})
 
+    @app.route('/api/customers/<customer_id>', methods=['DELETE'])
+    def delete_customer(customer_id):
+        with sales.transaction() as cursor:
+            sales.delete_record(cursor, 'Customers', customer_id)
+        return jsonify({'success': True})
+
     # ==================== PRODUCTS ====================
     @app.route('/api/products', methods=['GET'])
     def get_products():
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM Products ORDER BY name')
+        cursor.execute('SELECT * FROM Products WHERE isActive = 1 ORDER BY name')
         products = rows_to_list(cursor.fetchall())
         conn.close()
         return jsonify(products)
 
+    def product_values(data):
+        """Validated name and numbers of a product form."""
+        if not (data.get('name') or '').strip():
+            raise BusinessError('Product name required')
+        return (data['name'].strip(),
+                float(sales.number(data.get('price'), 'Price')),
+                float(sales.number(data.get('cost') or 0, 'Cost')),
+                float(sales.number(data.get('stock') or 0, 'Stock')),
+                float(sales.number(data.get('minStock', 10), 'Minimum stock')))
+
     @app.route('/api/products', methods=['POST'])
-    @require_permission('add_product')
     def create_product():
         data = request.get_json()
+        name, price, cost, stock, min_stock = product_values(data)
         product_id = str(uuid.uuid4())
         
         # Auto-generate SKU if not provided
         sku = data.get('sku')
         if not sku:
-            name = data.get('name', '')
-            category = data.get('category', '')
+            category = data.get('category') or ''
             sku_prefix = f"{name[:3].upper()}{category[:2].upper()}"
             
             # Find the highest existing SKU suffix for this prefix
@@ -589,9 +548,8 @@ def create_app():
             cursor.execute('''
                 INSERT INTO Products (id, name, category, unit, price, cost, stock, minStock, sku, barcode)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (product_id, data.get('name'), data.get('category'), data.get('unit', 'Pieces'),
-                  data.get('price'), data.get('cost', 0), data.get('stock', 0),
-                  data.get('minStock', 10), sku, barcode))
+            ''', (product_id, name, data.get('category'), data.get('unit', 'Pieces'),
+                  price, cost, stock, min_stock, sku, barcode))
             conn.commit()
         except sqlite3.IntegrityError as e:
             conn.close()
@@ -609,21 +567,32 @@ def create_app():
     @app.route('/api/products/<product_id>', methods=['PUT'])
     def update_product(product_id):
         data = request.get_json()
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute('''
-            UPDATE Products SET
-            name = ?, category = ?, unit = ?, price = ?, cost = ?, stock = ?, minStock = ?,
-            sku = ?, barcode = ?, updatedAt = CURRENT_TIMESTAMP
-            WHERE id = ?
-        ''', (data.get('name'), data.get('category'), data.get('unit'),
-              data.get('price'), data.get('cost'), data.get('stock'),
-              data.get('minStock'), data.get('sku'), data.get('barcode'), product_id))
-        conn.commit()
-        cursor.execute('SELECT * FROM Products WHERE id = ?', (product_id,))
-        product = row_to_dict(cursor.fetchone())
-        conn.close()
+        name, price, cost, stock, min_stock = product_values(data)
+        with sales.transaction() as cursor:
+            old = cursor.execute('SELECT * FROM Products WHERE id = ? AND isActive = 1', (product_id,)).fetchone()
+            if not old:
+                raise BusinessError('Product not found', 404)
+            sku = data.get('sku') or None
+            # The form has no barcode field: keep the barcode, unless it was just the SKU
+            barcode = data.get('barcode') or (sku if old['barcode'] == old['sku'] else old['barcode'])
+            try:
+                cursor.execute('''
+                    UPDATE Products SET
+                    name = ?, category = ?, unit = ?, price = ?, cost = ?, stock = ?, minStock = ?,
+                    sku = ?, barcode = ?, updatedAt = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                ''', (name, data.get('category'), data.get('unit'), price, cost, stock, min_stock,
+                      sku, barcode, product_id))
+            except sqlite3.IntegrityError:
+                raise BusinessError('SKU or barcode already exists')
+            product = row_to_dict(cursor.execute('SELECT * FROM Products WHERE id = ?', (product_id,)).fetchone())
         return jsonify({'success': True, 'product': product})
+
+    @app.route('/api/products/<product_id>', methods=['DELETE'])
+    def delete_product(product_id):
+        with sales.transaction() as cursor:
+            sales.delete_record(cursor, 'Products', product_id)
+        return jsonify({'success': True})
 
     @app.route('/api/barcode/<path:barcode_str>', methods=['GET'])
     def generate_barcode_image(barcode_str):
@@ -650,7 +619,7 @@ def create_app():
     def get_product_by_barcode(barcode):
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM Products WHERE barcode = ?', (barcode,))
+        cursor.execute('SELECT * FROM Products WHERE barcode = ? AND isActive = 1', (barcode,))
         product = row_to_dict(cursor.fetchone())
         conn.close()
         if product:
@@ -662,7 +631,7 @@ def create_app():
     def get_suppliers():
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM Suppliers ORDER BY name')
+        cursor.execute('SELECT * FROM Suppliers WHERE isActive = 1 ORDER BY name')
         suppliers = rows_to_list(cursor.fetchall())
         conn.close()
         return jsonify(suppliers)
@@ -702,6 +671,12 @@ def create_app():
         conn.close()
         return jsonify({'success': True, 'supplier': supplier})
 
+    @app.route('/api/suppliers/<supplier_id>', methods=['DELETE'])
+    def delete_supplier(supplier_id):
+        with sales.transaction() as cursor:
+            sales.delete_record(cursor, 'Suppliers', supplier_id)
+        return jsonify({'success': True})
+
     # ==================== PAYMENTS ====================
     @app.route('/api/payments', methods=['GET'])
     def get_payments():
@@ -718,46 +693,10 @@ def create_app():
 
     @app.route('/api/payments', methods=['POST'])
     def create_payment():
-        data = request.get_json()
-        payment_id = str(uuid.uuid4())
-        invoice_id = data.get('invoiceId')
-        amount = Decimal(data.get('amount', 0))
-        
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        
-        try:
-            # Insert payment
-            cursor.execute('''
-                INSERT INTO Payments (id, invoiceId, amount, method, status, reference, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            ''', (payment_id, invoice_id, float(amount), data.get('method'), 
-                  data.get('status', 'Completed'), data.get('reference'), data.get('notes')))
-
-            # Get invoice total and total paid
-            cursor.execute('SELECT total FROM Invoices WHERE id = ?', (invoice_id,))
-            invoice = cursor.fetchone()
-            invoice_total = Decimal(invoice['total']) if invoice else Decimal(0)
-
-            cursor.execute('SELECT SUM(amount) as paid FROM Payments WHERE invoiceId = ?', (invoice_id,))
-            total_paid = Decimal(cursor.fetchone()['paid'] or 0)
-
-            # Update invoice status
-            new_status = 'Paid' if total_paid >= invoice_total else 'Partial'
-            cursor.execute('UPDATE Invoices SET status = ? WHERE id = ?', (new_status, invoice_id))
-
-            conn.commit()
-            
-            cursor.execute('SELECT * FROM Payments WHERE id = ?', (payment_id,))
-            payment = row_to_dict(cursor.fetchone())
-            return jsonify({'success': True, 'payment': payment, 'invoiceStatus': new_status})
-
-        except Exception as e:
-            conn.rollback()
-            print(f"Error in create_payment: {e}")
-            return jsonify({'error': str(e)}), 500
-        finally:
-            conn.close()
+        with sales.transaction() as cursor:
+            payment_id, status = sales.record_payment(cursor, request.get_json())
+            payment = row_to_dict(cursor.execute('SELECT * FROM Payments WHERE id = ?', (payment_id,)).fetchone())
+        return jsonify({'success': True, 'payment': payment, 'invoiceStatus': status})
 
     # ==================== STOCK MOVEMENTS ====================
     @app.route('/api/stock-movements', methods=['GET'])
@@ -775,31 +714,23 @@ def create_app():
 
     @app.route('/api/stock-movements', methods=['POST'])
     def create_stock_movement():
-        data = request.get_json()
-        movement_id = str(uuid.uuid4())
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        
-        # Update product stock
-        product_type = data.get('type', 'in')
-        quantity = data.get('quantity', 0)
-        if product_type == 'in':
-            cursor.execute('UPDATE Products SET stock = stock + ? WHERE id = ?',
-                          (quantity, data.get('productId')))
-        else:
-            cursor.execute('UPDATE Products SET stock = stock - ? WHERE id = ?',
-                          (quantity, data.get('productId')))
-        
-        cursor.execute('''
-            INSERT INTO StockMovements (id, productId, type, quantity, reason, reference)
-            VALUES (?, ?, ?, ?, ?, ?)
-        ''', (movement_id, data.get('productId'), product_type, quantity,
-              data.get('reason'), data.get('reference')))
-        conn.commit()
-        cursor.execute('SELECT * FROM StockMovements WHERE id = ?', (movement_id,))
-        movement = row_to_dict(cursor.fetchone())
-        conn.close()
+        with sales.transaction() as cursor:
+            movement_id = sales.add_movement(cursor, request.get_json())
+            movement = row_to_dict(cursor.execute('SELECT * FROM StockMovements WHERE id = ?', (movement_id,)).fetchone())
         return jsonify({'success': True, 'stockMovement': movement})
+
+    @app.route('/api/stock-movements/<movement_id>', methods=['PUT'])
+    def update_stock_movement(movement_id):
+        with sales.transaction() as cursor:
+            sales.edit_movement(cursor, movement_id, request.get_json())
+            movement = row_to_dict(cursor.execute('SELECT * FROM StockMovements WHERE id = ?', (movement_id,)).fetchone())
+        return jsonify({'success': True, 'stockMovement': movement})
+
+    @app.route('/api/stock-movements/<movement_id>', methods=['DELETE'])
+    def delete_stock_movement(movement_id):
+        with sales.transaction() as cursor:
+            sales.delete_movement(cursor, movement_id)
+        return jsonify({'success': True})
 
     # ==================== PROMOTIONS & DISCOUNTS ====================
     @app.route('/api/promotions', methods=['GET'])
@@ -875,6 +806,8 @@ def create_app():
     @app.route('/api/loyalty/<customer_id>/redeem', methods=['POST'])
     def redeem_loyalty(customer_id):
         data = request.get_json()
+        if not isinstance(data.get('points'), int) or data['points'] <= 0:
+            raise BusinessError('Points must be a whole number above 0')
         reward_id = str(uuid.uuid4())
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -906,37 +839,36 @@ def create_app():
         return jsonify({'success': True, 'remainingPoints': updated['loyaltyPoints']})
 
     # ==================== INVOICES ====================
+    def fetch_invoices(cursor, invoice_id=None):
+        """Invoices with their items and customer name, newest first."""
+        where, params = ('WHERE i.id = ?', (invoice_id,)) if invoice_id else ('', ())
+        cursor.execute(f'''
+            SELECT i.*, c.name as customerName
+            FROM Invoices i
+            LEFT JOIN Customers c ON i.customerId = c.id
+            {where}
+            ORDER BY i.createdAt DESC, i.rowid DESC
+        ''', params)
+        invoices = rows_to_list(cursor.fetchall())
+        by_id = {invoice['id']: invoice for invoice in invoices}
+        for invoice in invoices:
+            invoice['items'] = []
+        cursor.execute(f'''
+            SELECT ii.id, ii.invoiceId, ii.productId, ii.description, ii.quantity, ii.price, ii.cost
+            FROM InvoiceItems ii {where.replace('i.id', 'ii.invoiceId')}
+            ORDER BY ii.id
+        ''', params)
+        for item in rows_to_list(cursor.fetchall()):
+            by_id[item.pop('invoiceId')]['items'].append(item)
+        return invoices
+
     @app.route('/api/invoices', methods=['GET'])
     def get_invoices():
         conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute('''
-            SELECT i.*, GROUP_CONCAT(
-                json_object('id', ii.id, 'productId', ii.productId, 'description', ii.description,
-                           'quantity', ii.quantity, 'price', ii.price),
-                ','
-            ) as itemsJson
-            FROM Invoices i
-            LEFT JOIN InvoiceItems ii ON i.id = ii.invoiceId
-            GROUP BY i.id
-            ORDER BY i.createdAt DESC
-        ''')
-        rows = cursor.fetchall()
-        invoices = []
-        for row in rows:
-            inv = row_to_dict(row)
-            if inv['itemsJson']:
-                try:
-                    items_str = '[' + inv['itemsJson'] + ']'
-                    inv['items'] = json.loads(items_str)
-                except:
-                    inv['items'] = []
-            else:
-                inv['items'] = []
-            del inv['itemsJson']
-            invoices.append(inv)
-        conn.close()
-        return jsonify(invoices)
+        try:
+            return jsonify(fetch_invoices(conn.cursor()))
+        finally:
+            conn.close()
 
     @app.route('/api/dashboard/monthly', methods=['GET'])
     def get_monthly_revenue():
@@ -965,148 +897,20 @@ def create_app():
 
     @app.route('/api/invoices', methods=['POST'])
     def create_invoice():
-        data = request.get_json()
-        invoice_id = str(uuid.uuid4())
-        conn = get_db_connection()
-        cursor = conn.cursor()
-
-        # Calculate totals with discount
-        subtotal = sum(Decimal(str(item.get('quantity', 0))) * Decimal(str(item.get('price', 0))) for item in data.get('items', []))
-        discount_percent = Decimal(str(data.get('discountPercent', 0)))
-        discount = Decimal(str(data.get('discount', subtotal * (discount_percent / 100))))
-        if discount > subtotal:
-            discount = subtotal
-
-        tax_rate = Decimal(str(data.get('taxPercent', data.get('taxRate', 0))))
-        taxable_amount = subtotal - discount
-        tax_amount = taxable_amount * (tax_rate / 100) if tax_rate else Decimal('0')
-        total = taxable_amount + tax_amount
-
-        # Calculate loyalty points (1 point per rupee)
-        loyalty_points = int(total)
-
-        cursor.execute('''
-            INSERT INTO Invoices 
-            (id, invoiceNo, customerId, locationId, invoiceDate, dueDate, status, notes, 
-             subtotal, discount, taxRate, taxAmount, total, loyaltyPointsEarned)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (invoice_id, data.get('invoiceNo'), data.get('customerId'), data.get('locationId'),
-              data.get('invoiceDate'), data.get('dueDate'), data.get('status', 'Draft'),
-              data.get('notes'), round(float(subtotal), 2), round(float(discount), 2),
-              round(float(tax_rate), 2), round(float(tax_amount), 2),
-              round(float(total), 2), loyalty_points))
-
-        # Insert invoice items
-        for item in data.get('items', []):
-            cursor.execute('''
-                INSERT INTO InvoiceItems (invoiceId, productId, description, quantity, price)
-                VALUES (?, ?, ?, ?, ?)
-            ''', (invoice_id, item.get('productId'), item.get('description'),
-                  item.get('quantity'), item.get('price')))
-
-        # Add loyalty points to customer
-        if data.get('customerId') and data.get('customerId') != 'walk-in':
-            cursor.execute('''
-                UPDATE Customers SET
-                loyaltyPoints = loyaltyPoints + ?,
-                totalSpent = totalSpent + ?,
-                updatedAt = CURRENT_TIMESTAMP
-                WHERE id = ?
-            ''', (loyalty_points, float(total), data.get('customerId')))
-
-        conn.commit()
-        cursor.execute('''
-            SELECT i.*, GROUP_CONCAT(
-                json_object('id', ii.id, 'productId', ii.productId, 'description', ii.description,
-                           'quantity', ii.quantity, 'price', ii.price),
-                ','
-            ) as itemsJson
-            FROM Invoices i
-            LEFT JOIN InvoiceItems ii ON i.id = ii.invoiceId
-            WHERE i.id = ?
-            GROUP BY i.id
-        ''', (invoice_id,))
-        row = cursor.fetchone()
-        invoice = row_to_dict(row)
-        if invoice['itemsJson']:
-            try:
-                items_str = '[' + invoice['itemsJson'] + ']'
-                invoice['items'] = json.loads(items_str)
-            except:
-                invoice['items'] = []
-        else:
-            invoice['items'] = []
-        del invoice['itemsJson']
-        conn.close()
+        with sales.transaction() as cursor:
+            invoice_id = sales.create_sale(cursor, request.get_json())
+            invoice = fetch_invoices(cursor, invoice_id)[0]
         return jsonify({'success': True, 'invoice': invoice})
 
     # ==================== POS SALE ====================
     @app.route('/api/pos/sale', methods=['POST'])
     def complete_pos_sale():
-        data = request.get_json()
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        
-        try:
-            # 1. Calculate totals
-            subtotal = sum(Decimal(str(item.get('price', 0))) * Decimal(str(item.get('quantity', 0))) for item in data.get('items', []))
-            discount_percent = Decimal(str(data.get('discountPercent', 0)))
-            discount_amount = subtotal * (discount_percent / 100)
-            tax_percent = Decimal(str(data.get('taxPercent', 0)))
-            taxable_amount = subtotal - discount_amount
-            tax_amount = taxable_amount * (tax_percent / 100) if tax_percent else Decimal('0')
-            total = taxable_amount + tax_amount
-
-            # 2. Create Invoice
-            invoice_id = str(uuid.uuid4())
-            invoice_no = f"INV-{int(time.time())}" # Simple invoice number
-            customer_id = data.get('customerId') if data.get('customerId') else None
-
-            cursor.execute('''
-                INSERT INTO Invoices (id, invoiceNo, customerId, invoiceDate, status, subtotal, discount, taxRate, taxAmount, total)
-                VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?)
-            ''', (
-                invoice_id, invoice_no, customer_id, 'Paid',
-                float(subtotal), float(discount_amount), float(tax_percent), float(tax_amount), float(total)
-            ))
-
-            # 3. Create Payment record for POS sale
-            payment_id = str(uuid.uuid4())
-            payment_method = data.get('paymentMethod', 'Cash')
-            cursor.execute('''
-                INSERT INTO Payments (id, invoiceId, amount, method, status, notes)
-                VALUES (?, ?, ?, ?, ?, ?)
-            ''', (payment_id, invoice_id, float(total), payment_method, 'Completed', 'POS Sale Payment'))
-
-            # 4. Insert Invoice Items and Update Stock
-            for item in data.get('items', []):
-                cursor.execute('''
-                    INSERT INTO InvoiceItems (invoiceId, productId, description, quantity, price)
-                    VALUES (?, ?, ?, ?, ?)
-                ''', (invoice_id, item.get('productId'), item.get('description'), item.get('quantity'), item.get('price')))
-                
-                cursor.execute('UPDATE Products SET stock = stock - ? WHERE id = ?', (item.get('quantity'), item.get('productId')))
-
-            conn.commit()
-
-            # 5. Fetch created invoice to return
-            cursor.execute("SELECT * FROM Invoices WHERE id = ?", (invoice_id,))
-            invoice_data = row_to_dict(cursor.fetchone())
-            invoice_data['items'] = data.get('items', [])
-            invoice_data['discountPercent'] = float(discount_percent)
-            invoice_data['taxRate'] = float(tax_percent)
-            invoice_data['taxAmount'] = float(tax_amount)
-            invoice_data['paidAmount'] = float(total)
-            invoice_data['balance'] = 0.0
-
-            return jsonify(invoice_data)
-
-        except Exception as e:
-            conn.rollback()
-            print(f"Error in POS sale: {e}")
-            return jsonify({'error': str(e)}), 500
-        finally:
-            conn.close()
+        with sales.transaction() as cursor:
+            invoice_id = sales.create_sale(cursor, request.get_json(), pos=True)
+            invoice = fetch_invoices(cursor, invoice_id)[0]
+        invoice['paidAmount'] = invoice['total']
+        invoice['balance'] = 0.0
+        return jsonify(invoice)
 
     # ==================== RETURNS & REFUNDS ====================
     @app.route('/api/returns', methods=['GET'])
@@ -1120,62 +924,17 @@ def create_app():
 
     @app.route('/api/returns', methods=['POST'])
     def create_return():
-        data = request.get_json()
-        return_id = str(uuid.uuid4())
-        conn = get_db_connection()
-        cursor = conn.cursor()
-
-        # Get invoice to calculate refund
-        cursor.execute('SELECT total FROM Invoices WHERE id = ?', (data.get('invoiceId'),))
-        row = cursor.fetchone()
-        refund_amount = row['total'] if row else 0
-
-        cursor.execute('''
-            INSERT INTO Returns (id, invoiceId, returnDate, reason, refundAmount, notes)
-            VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?, ?)
-        ''', (return_id, data.get('invoiceId'), data.get('reason'),
-              refund_amount, data.get('notes')))
-
-        conn.commit()
-        cursor.execute('SELECT * FROM Returns WHERE id = ?', (return_id,))
-        return_record = row_to_dict(cursor.fetchone())
-        conn.close()
-        return jsonify({'success': True, 'return': return_record})
+        with sales.transaction() as cursor:
+            return_id = sales.create_return(cursor, request.get_json())
+            record = row_to_dict(cursor.execute('SELECT * FROM Returns WHERE id = ?', (return_id,)).fetchone())
+        return jsonify({'success': True, 'return': record})
 
     @app.route('/api/returns/<return_id>/approve', methods=['PUT'])
     def approve_return(return_id):
-        conn = get_db_connection()
-        cursor = conn.cursor()
-
-        cursor.execute('SELECT invoiceId, refundAmount FROM Returns WHERE id = ?', (return_id,))
-        ret = cursor.fetchone()
-        if not ret:
-            conn.close()
-            return jsonify({'error': 'Return not found'}), 404
-
-        # Update return status
-        cursor.execute('''
-            UPDATE Returns SET status = 'Approved', updatedAt = CURRENT_TIMESTAMP WHERE id = ?
-        ''', (return_id,))
-
-        # Update invoice status
-        cursor.execute('''
-            UPDATE Invoices SET status = 'Returned' WHERE id = ?
-        ''', (ret['invoiceId'],))
-
-        # Create refund payment
-        payment_id = str(uuid.uuid4())
-        cursor.execute('''
-            INSERT INTO Payments (id, invoiceId, amount, method, status, notes)
-            VALUES (?, ?, ?, ?, ?, ?)
-        ''', (payment_id, ret['invoiceId'], -ret['refundAmount'], 'Refund', 'Completed',
-              'Automatic refund for return'))
-
-        conn.commit()
-        cursor.execute('SELECT * FROM Returns WHERE id = ?', (return_id,))
-        return_record = row_to_dict(cursor.fetchone())
-        conn.close()
-        return jsonify({'success': True, 'return': return_record})
+        with sales.transaction() as cursor:
+            sales.approve_return(cursor, return_id)
+            record = row_to_dict(cursor.execute('SELECT * FROM Returns WHERE id = ?', (return_id,)).fetchone())
+        return jsonify({'success': True, 'return': record})
 
     # ==================== PURCHASE ORDERS ====================
     @app.route('/api/purchase-orders', methods=['GET'])
@@ -1367,7 +1126,6 @@ def create_app():
             conn.close()
 
     @app.route('/api/staff/<staff_id>', methods=['DELETE'])
-    @require_permission('delete_any')
     def delete_staff(staff_id):
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -1483,7 +1241,7 @@ def create_app():
     def get_vendors():
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM Vendors ORDER BY name')
+        cursor.execute('SELECT * FROM Vendors WHERE isActive = 1 ORDER BY name')
         vendors = rows_to_list(cursor.fetchall())
         conn.close()
         return jsonify(vendors)
@@ -1526,13 +1284,9 @@ def create_app():
         return jsonify({'success': True, 'vendor': vendor})
 
     @app.route('/api/vendors/<vendor_id>', methods=['DELETE'])
-    @require_permission('delete_any')
     def delete_vendor(vendor_id):
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute('DELETE FROM Vendors WHERE id = ?', (vendor_id,))
-        conn.commit()
-        conn.close()
+        with sales.transaction() as cursor:
+            sales.delete_record(cursor, 'Vendors', vendor_id)
         return jsonify({'success': True})
 
     # ==================== NEW EXPENSES ====================
@@ -1554,13 +1308,13 @@ def create_app():
     def create_expense():
         data = request.get_json()
         expense_id = str(uuid.uuid4())
-        expense_no = f"EXP-{int(time.time())}"
+        expense_no = f"EXP-{int(time.time())}-{expense_id[:4]}"
+        amount = float(sales.positive(data.get('amount'), 'Amount'))
         
         conn = get_db_connection()
         cursor = conn.cursor()
         
         try:
-            amount = float(data.get('amount', 0))
             total_amount = amount
 
             cursor.execute('''
@@ -1591,7 +1345,6 @@ def create_app():
             conn.close()
 
     @app.route('/api/expenses/<expense_id>', methods=['DELETE'])
-    @require_permission('delete_any')
     def delete_expense(expense_id):
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -1649,7 +1402,7 @@ def create_app():
         cursor.execute('''
             SELECT l.name, COALESCE(SUM(i.total), 0) as revenue
             FROM Locations l
-            LEFT JOIN Invoices i ON l.id = i.locationId AND i.invoiceDate > ?
+            LEFT JOIN Invoices i ON l.id = i.locationId AND i.invoiceDate > ? AND i.status = 'Paid'
             GROUP BY l.id
         ''', (thirty_days_ago,))
         revenue_by_location = {row['name']: float(row['revenue']) for row in cursor.fetchall()}
@@ -1711,15 +1464,15 @@ def create_app():
         cursor = conn.cursor()
         
         # Total revenue
-        cursor.execute('SELECT COALESCE(SUM(total), 0) as revenue FROM Invoices')
+        cursor.execute("SELECT COALESCE(SUM(total), 0) as revenue FROM Invoices WHERE status = 'Paid'")
         revenue = cursor.fetchone()['revenue']
         
         # Total customers
-        cursor.execute('SELECT COUNT(*) as count FROM Customers')
+        cursor.execute('SELECT COUNT(*) as count FROM Customers WHERE isActive = 1')
         customers = cursor.fetchone()['count']
         
         # Total products
-        cursor.execute('SELECT COUNT(*) as count FROM Products')
+        cursor.execute('SELECT COUNT(*) as count FROM Products WHERE isActive = 1')
         products = cursor.fetchone()['count']
         
         # Pending invoices
@@ -1767,7 +1520,7 @@ def create_app():
         cursor.execute('''
             SELECT COALESCE(SUM(total), 0) as sales 
             FROM Invoices 
-            WHERE DATE(invoiceDate) = ?
+            WHERE DATE(invoiceDate) = ? AND status != 'Returned'
         ''', (today,))
         sales_today = float(cursor.fetchone()['sales'] or 0)
         
@@ -1802,7 +1555,7 @@ def create_app():
         cursor = conn.cursor()
         
         # Total revenue
-        cursor.execute('SELECT COALESCE(SUM(total), 0) as revenue FROM Invoices')
+        cursor.execute("SELECT COALESCE(SUM(total), 0) as revenue FROM Invoices WHERE status = 'Paid'")
         total_revenue = float(cursor.fetchone()['revenue'] or 0)
         
         # Revenue by status
@@ -1817,6 +1570,7 @@ def create_app():
         cursor.execute('''
             SELECT strftime('%Y-%m', invoiceDate) as month, COALESCE(SUM(total), 0) as revenue
             FROM Invoices
+            WHERE status = 'Paid'
             GROUP BY strftime('%Y-%m', invoiceDate)
             ORDER BY month DESC
             LIMIT 12
@@ -1828,6 +1582,8 @@ def create_app():
             SELECT p.name, SUM(ii.quantity) as quantity, SUM(ii.quantity * ii.price) as revenue
             FROM InvoiceItems ii
             JOIN Products p ON ii.productId = p.id
+            JOIN Invoices i ON ii.invoiceId = i.id
+            WHERE i.status != 'Returned'
             GROUP BY p.id
             ORDER BY revenue DESC
             LIMIT 10
@@ -1851,18 +1607,18 @@ def create_app():
         cursor = conn.cursor()
         
         # Total inventory value
-        cursor.execute('SELECT COALESCE(SUM(stock * price), 0) as value FROM Products')
+        cursor.execute('SELECT COALESCE(SUM(stock * price), 0) as value FROM Products WHERE isActive = 1')
         inventory_value = float(cursor.fetchone()['value'] or 0)
         
         # Total items in stock
-        cursor.execute('SELECT COALESCE(SUM(stock), 0) as total FROM Products')
+        cursor.execute('SELECT COALESCE(SUM(stock), 0) as total FROM Products WHERE isActive = 1')
         total_items = cursor.fetchone()['total'] or 0
         
         # Low stock products (below minimum)
         cursor.execute('''
             SELECT id, name, stock, minStock, price, category
             FROM Products
-            WHERE stock < minStock
+            WHERE stock < minStock AND isActive = 1
             ORDER BY stock ASC
         ''')
         low_stock = rows_to_list(cursor.fetchall())
@@ -1871,6 +1627,7 @@ def create_app():
         cursor.execute('''
             SELECT category, COUNT(*) as count, COALESCE(SUM(stock), 0) as stock
             FROM Products
+            WHERE isActive = 1
             GROUP BY category
             ORDER BY count DESC
         ''')
@@ -1922,64 +1679,16 @@ def create_app():
     # ==================== DATABASE RESET ====================
     @app.route('/api/reset-database', methods=['POST'])
     def reset_database():
-        """Reset the entire database - Admin only. Requires admin password verification."""
-        try:
-            data = request.get_json()
-            admin_password = data.get('adminPassword', '')
-            
-            # Get the current user's role from headers
-            role = request.headers.get('X-User-Role', '').strip().lower()
-            if not role:
-                role = request.args.get('role', '').strip().lower()
-            
-            # Only admin can reset database
-            if role != 'admin':
-                return jsonify({'success': False, 'error': 'Only administrators can reset the database'}), 403
-            
-            # Verify admin password
-            conn = get_db_connection()
-            cursor = conn.cursor()
-            cursor.execute('''
-                SELECT id FROM Users 
-                WHERE roleId IN (SELECT id FROM UserRoles WHERE name = 'admin')
-                AND password = ?
-                LIMIT 1
-            ''', (admin_password,))
-            
-            admin_user = cursor.fetchone()
-            conn.close()
-            
-            if not admin_user:
-                return jsonify({'success': False, 'error': 'Invalid admin password'}), 401
-            
-            # Password verified - now reset the database
-            db_path = get_db_path()
-            
-            # Delete the database file to reset it completely
-            if os.path.exists(db_path):
-                os.remove(db_path)
-            
-            # Reinitialize the database with default data
-            init_database()
-            
-            return jsonify({
-                'success': True, 
-                'message': 'Database has been reset successfully',
-                'defaultUsername': 'admin',
-                'defaultPassword': 'admin123'
-            })
-        except Exception as e:
-            print(f"Error resetting database: {e}")
-            return jsonify({'success': False, 'error': f'Failed to reset database: {str(e)}'}), 500
-
-    @app.route('/<path:path>')
-    def catch_all(path):
-        # Serve other static files from project root if they exist
-        file_path = os.path.join(BASE_DIR, path)
-        if os.path.exists(file_path) and os.path.isfile(file_path):
-            return send_file(file_path)
-
-        return jsonify({'error': 'Not found'}), 404
+        """Delete all data. Admin only, and the admin must type their password again."""
+        if not password_matches(g.user['password'], request.get_json().get('adminPassword')):
+            raise BusinessError('Invalid admin password', 403)
+        reset_all_data()
+        return jsonify({
+            'success': True,
+            'message': 'Database has been reset successfully',
+            'defaultUsername': 'admin',
+            'defaultPassword': 'admin123'
+        })
 
     return app
 
@@ -1987,7 +1696,7 @@ def create_app():
 def run_server():
     """Start unified Flask backend and frontend server."""
     app = create_app()
-    app.run(debug=False, host='0.0.0.0', port=ACTUAL_PORT, use_reloader=False)
+    app.run(debug=False, host=APP_HOST, port=ACTUAL_PORT, use_reloader=False)
 
 
 def main():

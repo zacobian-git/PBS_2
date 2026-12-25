@@ -10,7 +10,8 @@ venv/
 dist/
 build/
 
-# Database
+# Database, session key
+data/
 *.db
 *.sqlite
 *.sqlite3

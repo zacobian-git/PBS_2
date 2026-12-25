@@ -23,9 +23,16 @@ def get_static_dir():
     return os.path.join(get_project_root(), "static")
 
 
+def get_data_dir():
+    """Directory for the database and session key (override with PBS_DATA_DIR)."""
+    path = os.environ.get("PBS_DATA_DIR") or os.path.join(get_project_root(), "data")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
 def get_db_path():
     """Get the database file path"""
-    return os.path.join(get_project_root(), "data", "database.db")
+    return os.path.join(get_data_dir(), "database.db")
 
 def get_db_connection():
     """Get a database connection with row factory"""
@@ -71,6 +78,41 @@ def migrate_database(conn):
     # Invoices: ensure tax columns exist
     add_column_if_missing('Invoices', 'taxRate', "REAL DEFAULT 0")
     add_column_if_missing('Invoices', 'taxAmount', "REAL DEFAULT 0")
+
+    # Deleting something that old bills refer to only hides it
+    for table in ('Products', 'Customers', 'Suppliers', 'Vendors'):
+        add_column_if_missing(table, 'isActive', "INTEGER DEFAULT 1")
+
+    add_column_if_missing('Settings', 'nextInvoiceNumber', "INTEGER DEFAULT 1")
+    add_column_if_missing('Users', 'mustChangePassword', "INTEGER DEFAULT 0")
+    add_column_if_missing('StockMovements', 'source', "TEXT DEFAULT 'manual'")
+
+    # Cost at the time of sale. For old bills the best available value is today's cost.
+    if add_column_if_missing('InvoiceItems', 'cost', "REAL"):
+        cursor.execute('UPDATE InvoiceItems SET cost = (SELECT cost FROM Products WHERE id = productId)')
+        conn.commit()
+
+    # Before this column existed only POS sales reduced stock
+    if add_column_if_missing('Invoices', 'stockDeducted', "INTEGER DEFAULT 0"):
+        cursor.execute("""
+            UPDATE Invoices SET stockDeducted = 1
+            WHERE id IN (SELECT invoiceId FROM Payments WHERE notes = 'POS Sale Payment')
+        """)
+        conn.commit()
+
+def reset_database():
+    """Delete all data and create the default records again."""
+    conn = get_db_connection()
+    try:
+        conn.execute('PRAGMA foreign_keys = OFF')
+        conn.execute('BEGIN IMMEDIATE')
+        tables = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        for (name,) in tables.fetchall():
+            conn.execute(f'DROP TABLE "{name}"')
+        conn.commit()
+    finally:
+        conn.close()
+    init_database()
 
 def init_database():
     """Initialize database with all required tables including advanced features"""
@@ -523,6 +565,9 @@ def init_database():
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_subscriptions_status ON Subscriptions(status)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_returns_status ON Returns(status)')
 
+    # Existing databases may lack columns that the inserts below use
+    migrate_database(conn)
+
     # Insert default settings if not exists
     cursor.execute('SELECT COUNT(*) FROM Settings')
     if cursor.fetchone()[0] == 0:
@@ -582,14 +627,11 @@ def init_database():
 
         user_id = str(uuid.uuid4())
         cursor.execute('''
-            INSERT INTO Users (id, username, password, fullName, email, roleId, locationId)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO Users (id, username, password, fullName, email, roleId, locationId, mustChangePassword)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
         ''', (user_id, 'admin', generate_password_hash('admin123'), 'System Administrator', 'admin@example.com', role_id, location_id))
 
     conn.commit()
-    
-    # Run migrations
-    migrate_database(conn)
     
     conn.close()
     

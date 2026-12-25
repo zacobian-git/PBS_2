@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-#!/usr/bin/env python3
 """
 Prakash Invoice System - Advanced POS & Billing System
 Complete business management suite with 10 advanced features
@@ -36,7 +35,6 @@ def install_requirements():
     """Install required packages if not present"""
     try:
         import flask
-        import flask_cors
         import cryptography
     except ImportError:
         print("📦 Installing dependencies...")
