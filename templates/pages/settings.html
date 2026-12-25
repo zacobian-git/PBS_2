@@ -257,6 +257,14 @@
 
     <!-- Other Settings Tab -->
     <div id="other-settings" class="settings-tab-content" style="display: none;">
+      <div id="updateCard" class="backup-card" style="display: none; max-width: 600px;">
+        <h4>⬆️ App update</h4>
+        <p id="updateStatus" class="info-strip"></p>
+        <div class="row-actions">
+          <button class="btn-primary" id="updateOpen" onclick="showUpdateModal()">See the new version</button>
+          <button class="btn-secondary" onclick="checkForUpdate()">Check now</button>
+        </div>
+      </div>
       <div id="networkCard" class="backup-card" style="display: none; max-width: 600px;">
         <h4>📱 Use on phones in the shop</h4>
         <label class="check-line" style="margin-bottom: 10px;"><input type="checkbox" id="lanAccess" onchange="saveNetwork()"> Allow phones and computers on the shop's Wi-Fi</label>

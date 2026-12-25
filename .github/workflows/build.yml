@@ -1,0 +1,89 @@
+# Every push: run the tests, build the Windows installer and try it out.
+# A tag like v1.1.0: also publish it as a release, which installed apps offer as an update.
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover tests
+        env:
+          PBS_TEST_POSTGRES: postgresql://postgres:test@localhost:5432/postgres
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: The tag must match the version of the app
+        if: github.ref_type == 'tag'
+        run: python installer/release_notes.py $env:GITHUB_REF_NAME
+      - run: pip install -r requirements.txt pyinstaller==6.22.3
+      - run: python -m unittest discover tests
+      - name: Inno Setup
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version 6.7.1 -y --no-progress }
+      - name: Build a newer version, to test updating to it
+        run: |
+          Copy-Item app/version.py version.bak
+          Set-Content app/version.py "VERSION = '99.0.0'"
+          installer/build.ps1
+          New-Item -ItemType Directory newer
+          Move-Item dist/PrakashSetup.exe newer/
+          Move-Item version.bak app/version.py -Force
+      - name: Build the installer
+        run: installer/build.ps1
+      - name: Install, use, update, uninstall
+        run: python installer/test_installed.py dist/PrakashSetup.exe newer/PrakashSetup.exe 99.0.0
+        timeout-minutes: 10
+      - name: Show the app's log
+        if: always()
+        run: Get-Content "$env:LOCALAPPDATA\PrakashBusinessSystem\app.log" -Tail 80 -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: '*.png'
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: dist/PrakashSetup.exe
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [test, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+      - run: python3 installer/release_notes.py "$GITHUB_REF_NAME" > notes.md
+      - run: gh release create "$GITHUB_REF_NAME" PrakashSetup.exe --verify-tag --title "Version ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

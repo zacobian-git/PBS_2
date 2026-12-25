@@ -54,25 +54,36 @@
 
 ## 🚀 How to Start
 
-### Quick Start (One Click on Windows):
-Double-click `run_system.bat` in the project folder.
+### Install on Windows
+1. Download `PrakashSetup.exe` from the [latest release](https://github.com/zacobian-git/PBS_2/releases/latest) and open it. Python is not needed.
+2. Windows may say "Windows protected your PC", because the installer has no paid certificate. Press **More info → Run anyway**.
+3. A small window shows that the app is running. Keep it open while you work; **Open** shows the billing screens in the browser.
 
-Alternatively, via command line:
+Coming from the version that was started with Python? Press **Bring data from the old app** in that window and choose the old `data` folder. The button is there until the first product or bill is added.
+
+The shop's data is in `%LOCALAPPDATA%\PrakashBusinessSystem`, apart from the program. Updating or uninstalling does not touch it.
+
+### Updates
+When a new version is released, the admin sees **New version ... is ready** at the top of the app (also Settings → Other → App update). **Update now** saves a copy of the data (`before-update-*.db`, the last 5 are kept), downloads and checks the installer, and opens the app again.
+
+### Run from the source code
 ```bash
 python main.py
 ```
+This installs the needed packages, starts the app on port 5000 and opens the browser. Data is in the `data/` folder.
 
-The system will automatically:
-1. Install dependencies (Flask) if needed
-2. Start backend API server (port 5000)
-3. Start frontend server (port 8765)
-4. Open the application in your browser
+### Release a new version (developer)
+1. Change `VERSION` in `app/version.py` and write what is new in `CHANGELOG.md`. Installed apps show this text.
+2. Merge to `main`, then push a tag with the same number: `git tag v1.1.0 && git push origin v1.1.0`.
+3. GitHub Actions runs the tests, builds the installer, tests installing and updating on Windows, and only then publishes the release.
+
+Installed apps look for updates in this repository, so it must stay public. To move them elsewhere, first release a version with the new address in `app/updater.py`.
 
 ### Login and network access
 - First login: username `admin`, password `admin123`. You must set a new password before you can continue.
 - The app opens only on the computer it runs on. To use it on phones in the shop, an admin turns on Settings → Other → **Use on phones in the shop** and starts the app again; the address to open is shown there (`PBS_HOST=0.0.0.0` does the same). Windows may ask to allow it through the firewall. Scanning a barcode with the phone's camera does not work this way, because browsers allow the camera only on secure pages. Traffic is not encrypted, so do this only on a network you trust.
 - Roles: admin (everything), manager (everything except adding users and resetting data), accountant (like manager, but cannot delete), cashier (sales and payments), warehouse (view stock and add products).
-- Back up the `data/` folder. `PBS_DATA_DIR` moves it elsewhere.
+- Back up the data folder. `PBS_DATA_DIR` moves it elsewhere.
 - Run the tests with `python -m unittest discover tests`.
 
 ### First-Time Setup:

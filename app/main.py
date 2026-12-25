@@ -34,9 +34,10 @@ try:
         init_database,
         reset_database as reset_all_data,
     )
-    from . import accounts, backup, catalog, purchases, sales
+    from . import accounts, backup, catalog, purchases, sales, updater
     from .errors import BusinessError
     from .security import check_new_password, init_security, password_matches, public_user, set_password
+    from .version import VERSION
 except ImportError:
     from database import (
         get_db_connection as get_db_from_module,
@@ -52,8 +53,10 @@ except ImportError:
     import catalog
     import purchases
     import sales
+    import updater
     from errors import BusinessError
     from security import check_new_password, init_security, password_matches, public_user, set_password
+    from version import VERSION
 
 # Fix Unicode encoding for Windows console
 try:
@@ -110,7 +113,8 @@ def find_available_port(start_port=5000, max_attempts=10):
     for port in range(start_port, start_port + max_attempts):
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if os.name != 'nt':  # on Windows this would accept a port another program is using
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((APP_HOST, port))
             sock.close()
             return port
@@ -1827,7 +1831,7 @@ def create_app():
 
     @app.route('/api/health', methods=['GET'])
     def health_check():
-        return jsonify({'status': 'ok', 'message': 'Prakash Advanced Invoice System'})
+        return jsonify({'status': 'ok', 'message': 'Prakash Advanced Invoice System', 'version': VERSION})
 
     @app.after_request
     def set_security_headers(response):
@@ -1887,6 +1891,22 @@ def create_app():
         backup.restore(backup_id)
         return jsonify({'success': True})
 
+    # ==================== APP UPDATES ====================
+    @app.route('/api/update', methods=['GET'])
+    def update_status():
+        updater.check()
+        return jsonify(updater.status())
+
+    @app.route('/api/update/check', methods=['POST'])
+    def check_update():
+        updater.check(force=True)
+        return jsonify(updater.status())
+
+    @app.route('/api/update/install', methods=['POST'])
+    def install_update():
+        updater.install()
+        return jsonify({'success': True})
+
     return app
 
 
@@ -1897,11 +1917,8 @@ def run_server():
     app.run(debug=False, host=APP_HOST, port=ACTUAL_PORT, use_reloader=False)
 
 
-def main():
-    """Main entry point for the application"""
-    print("STARTING: Prakash Advanced Invoice System...")
-    print("   Installing dependencies if needed...")
-
+def prepare():
+    """Set up the database and choose the address. Returns the port."""
     global ACTUAL_PORT, APP_HOST
     init_database()
     if 'PBS_HOST' not in os.environ:
@@ -1913,8 +1930,14 @@ def main():
     # Find available port
     ACTUAL_PORT = find_available_port(APP_PORT, 10)
     if not ACTUAL_PORT:
-        print(f"ERROR: Cannot find available port starting from {APP_PORT}")
-        sys.exit(1)
+        raise RuntimeError(f"No free port between {APP_PORT} and {APP_PORT + 9}")
+    return ACTUAL_PORT
+
+
+def main():
+    """Main entry point for the application"""
+    print("STARTING: Prakash Advanced Invoice System...")
+    prepare()
 
     # Open browser
     print(f"\nSystem ready! Opening browser...\n")

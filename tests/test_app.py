@@ -1,6 +1,9 @@
 """Run with: python -m unittest discover tests"""
 
+import hashlib
+import http.server
 import io
+import json
 import os
 import sqlite3
 import sys
@@ -8,13 +11,14 @@ import tempfile
 import threading
 import unittest
 from datetime import datetime
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import psycopg  # noqa: E402
 from openpyxl import Workbook  # noqa: E402
 
-from app import backup, sales  # noqa: E402
+from app import backup, sales, updater  # noqa: E402
 from app.database import get_db_path, init_database  # noqa: E402
 from app.main import create_app  # noqa: E402
 
@@ -605,6 +609,107 @@ class RetailTest(AppTest):
             self.refused(403, 'GET', url, client=cashier)
         self.refused(403, 'PUT', '/api/network', client=manager, enabled=True)
         self.assertTrue(self.ok('PUT', '/api/network', enabled=True)['enabled'])
+
+
+class UpdateTest(AppTest):
+    """Finding, downloading and refusing updates, with a local stand-in for GitHub."""
+
+    def setUp(self):
+        super().setUp()
+        self.files = {}
+        files = self.files
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                found = self.path in files
+                self.send_response(200 if found else 404)
+                self.end_headers()
+                self.wfile.write(files.get(self.path, b''))
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.address = f'http://127.0.0.1:{server.server_port}'
+        state = {'release': None, 'nextCheck': 0, 'error': None, 'phase': 'idle', 'percent': 0}
+        for name, value in (('API_URL', self.address + '/latest'), ('_state', state)):
+            patcher = mock.patch.object(updater, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def release(self, version, content=b'installer', digest=None):
+        self.files['/setup'] = content
+        self.files['/latest'] = json.dumps({'tag_name': version, 'body': 'New things', 'html_url': 'https://x', 'assets': [{
+            'name': 'PrakashSetup.exe', 'browser_download_url': self.address + '/setup',
+            'digest': 'sha256:' + (digest or hashlib.sha256(content).hexdigest())}]}).encode()
+
+    def test_check(self):
+        self.assertFalse(self.ok('GET', '/api/update')['available'])  # nothing released
+        for version, available in (('v99.0.0', True), ('v0.9.9', False), ('nightly', False)):
+            self.release(version)
+            self.assertEqual(self.ok('POST', '/api/update/check')['available'], available, version)
+        with mock.patch.object(updater, 'API_URL', 'http://127.0.0.1:1/'):
+            self.assertIn('internet', self.ok('POST', '/api/update/check')['error'])
+
+    def test_only_admin_and_installed_app(self):
+        self.release('v99.0.0')
+        self.refused(403, 'GET', '/api/update', client=self.login_as('manager'))
+        self.refused(400, 'POST', '/api/update/install')
+
+    def install(self):
+        with mock.patch.object(updater, 'can_install', return_value=True), \
+                mock.patch.object(updater, '_start_installer') as start, \
+                mock.patch.object(updater.time, 'sleep'), mock.patch.object(updater.os, '_exit'):
+            self.ok('POST', '/api/update/check')
+            with mock.patch.object(updater.threading, 'Thread') as thread:
+                self.ok('POST', '/api/update/install')
+            thread.call_args.kwargs['target'](*thread.call_args.kwargs['args'])
+        return start
+
+    def copies(self):
+        folder = os.path.dirname(get_db_path())
+        return [f for f in os.listdir(folder) if f.startswith('before-update-')]
+
+    def test_install(self):
+        self.release('v99.0.0')
+        for _ in range(7):
+            start = self.install()
+            with open(start.call_args.args[0], 'rb') as f:
+                self.assertEqual(f.read(), b'installer')
+            self.assertEqual(updater._state['phase'], 'installing')
+            updater._state['phase'] = 'idle'
+        self.assertEqual(len(self.copies()), 5)
+
+    def test_changed_download_is_refused(self):
+        self.release('v99.0.0', digest='0' * 64)
+        self.install().assert_not_called()
+        state = self.ok('GET', '/api/update')
+        self.assertEqual((state['phase'], 'changed' in state['error']), ('idle', True))
+
+    def test_bring_old_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(backup.BusinessError):
+                backup.import_folder(folder)
+            os.mkdir(os.path.join(folder, 'data'))
+            path = os.path.join(folder, 'data', 'database.db')
+            with open(path, 'w') as f:
+                f.write('junk' * 500)
+            with self.assertRaises(backup.BusinessError):
+                backup.import_folder(folder)
+            os.remove(path)
+            self.product('Old rice')
+            backup._snapshot(path)
+            with self.assertRaises(backup.BusinessError):  # not over existing products
+                backup.import_folder(folder)
+            conn = backup.get_db_connection()
+            conn.execute('DELETE FROM Products')
+            conn.commit()
+            conn.close()
+            backup.import_folder(folder)
+        self.assertEqual([p['name'] for p in self.ok('GET', '/api/products')], ['Old rice'])
 
 
 class BackupTest(AppTest):

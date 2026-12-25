@@ -29,6 +29,7 @@ except ImportError:
 
 KEEP_LATEST = 30
 KEEP_MONTHS = 12
+KEEP_UPDATE_COPIES = 5
 CHECK_EVERY_SECONDS = 600
 
 _run_lock = threading.Lock()   # one backup or restore at a time
@@ -237,11 +238,60 @@ def restore(backup_id):
         with closing(sqlite3.connect(path)) as backup:
             if backup.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                 raise BusinessError('This backup is damaged. Choose another one.')
-            stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-            _snapshot(os.path.join(os.path.dirname(get_db_path()), f'before-restore-{stamp}.db'))
-            with closing(get_db_connection()) as live:
-                backup.backup(live)
-        init_database()  # a backup from an older version may need new columns
+            save_copy('before-restore')
+            _replace_live(backup)
+
+
+def _replace_live(source):
+    with closing(get_db_connection()) as live:
+        source.backup(live)
+    init_database()  # data from an older version may need new columns
+
+
+# ==================== COPIES ON THIS COMPUTER ====================
+
+def save_copy(name):
+    """Keep a copy of the current data in the data folder. Of copies made by updates, the latest few stay."""
+    folder = os.path.dirname(get_db_path())
+    _snapshot(os.path.join(folder, f"{name}-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.db"))
+    if name.startswith('before-update'):
+        copies = sorted((os.path.join(folder, f) for f in os.listdir(folder)
+                         if f.startswith('before-update') and f.endswith('.db')), key=os.path.getmtime)
+        for old in copies[:-KEEP_UPDATE_COPIES]:
+            os.remove(old)
+
+
+def is_empty():
+    """True until the shop has a product or a bill."""
+    with closing(get_db_connection()) as conn:
+        return not conn.execute('SELECT EXISTS (SELECT 1 FROM Products) OR EXISTS (SELECT 1 FROM Invoices)').fetchone()[0]
+
+
+def import_folder(folder):
+    """Take over the data folder of a copy of the app that ran without the installer."""
+    path = os.path.join(folder, 'database.db')
+    if not os.path.isfile(path):
+        path = os.path.join(folder, 'data', 'database.db')
+    if not os.path.isfile(path):
+        raise BusinessError('There is no database.db in this folder. Choose the "data" folder of the old app.')
+    if not is_empty():
+        raise BusinessError('This app already has products or bills, so old data cannot be added')
+    with _run_lock:
+        try:
+            with closing(sqlite3.connect(path)) as old:
+                if old.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+                    raise BusinessError('The old database is damaged')
+                old.execute('SELECT 1 FROM Settings, Products, Invoices, Users LIMIT 1')
+                _replace_live(old)
+        except sqlite3.DatabaseError:
+            raise BusinessError('This is not the data of the old app')
+    try:
+        with open(os.path.join(os.path.dirname(path), 'backup.json')) as f:
+            url = json.load(f).get('url')
+    except (OSError, ValueError):
+        url = None
+    if url and not _url():
+        _save(url=url)
 
 
 # ==================== DAILY SCHEDULE ====================

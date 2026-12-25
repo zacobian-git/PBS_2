@@ -175,6 +175,7 @@ async function startApp(sessionData) {
   applyPermissions();
   startInactivityMonitoring();
   await loadAllData();
+  startUpdateChecks();
   switchPage(getCurrentRoutePage(), { updateUrl: false });
 }
 

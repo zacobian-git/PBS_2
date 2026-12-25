@@ -67,6 +67,12 @@ body[data-gst="item"] .simple-tax { display: none !important; }
 .order-group h3 { font-size: 15px; }
 .order-group input { width: 80px; padding: 6px; border: 1px solid #ddd; border-radius: 6px; }
 
+/* ---------- App update ---------- */
+.update-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #e8f6ff; border: 1px solid #bfe0f5; border-radius: 10px; padding: 10px 16px; margin-bottom: 16px; font-size: 13px; }
+.update-notes { white-space: pre-wrap; font-size: 14px; line-height: 1.6; margin-bottom: 14px; }
+.update-track { height: 8px; border-radius: 4px; background: #e5e9e6; overflow: hidden; margin-bottom: 16px; }
+.update-track div { height: 100%; width: 0; background: #3bb89e; transition: width 0.4s ease; }
+
 /* ---------- Online backup ---------- */
 .backup-card { margin-bottom: 30px; padding: 20px; border-radius: 8px; border: 1px solid #cfe9e1; background: #fbfefd; }
 .backup-card h4 { font-size: 15px; margin-bottom: 12px; color: #2c3e3a; }

@@ -1257,3 +1257,21 @@
   <button class="btn-primary" style="margin-top: 14px;" onclick="printLabels()">🖨️ Print Labels</button>
 </div>
 </div>
+
+<!-- Update Modal -->
+<div class="modal" id="updateModal">
+<div class="modal-content" style="max-width: 520px;">
+  <div class="modal-header">
+    <h2 class="modal-title" id="updateTitle"></h2>
+    <button class="close-btn" onclick="closeModal('updateModal')">&times;</button>
+  </div>
+  <p id="updateNotes" class="update-notes"></p>
+  <p id="updateHint" class="hint"></p>
+  <div id="updateProgress">
+    <p id="updateProgressText" class="hint"></p>
+    <div class="update-track"><div id="updateBar"></div></div>
+  </div>
+  <button class="btn-primary" id="updateButton" onclick="installUpdate()">Update now</button>
+  <a class="btn-primary" id="updatePage" target="_blank" rel="noopener" style="text-decoration: none; display: inline-block;">Open release page</a>
+</div>
+</div>

@@ -5,6 +5,7 @@ Initializes unified database.db with all required tables for Prakash POS System
 
 import sqlite3
 import os
+import sys
 import uuid
 from datetime import datetime
 
@@ -25,7 +26,12 @@ def get_static_dir():
 
 def get_data_dir():
     """Directory for the database and session key (override with PBS_DATA_DIR)."""
-    path = os.environ.get("PBS_DATA_DIR") or os.path.join(get_project_root(), "data")
+    if os.environ.get("PBS_DATA_DIR"):
+        path = os.environ["PBS_DATA_DIR"]
+    elif getattr(sys, "frozen", False):  # installed app: apart from the program, so updates never touch it
+        path = os.path.join(os.environ["LOCALAPPDATA"], "PrakashBusinessSystem")
+    else:
+        path = os.path.join(get_project_root(), "data")
     os.makedirs(path, exist_ok=True)
     return path
 
