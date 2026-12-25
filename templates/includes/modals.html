@@ -96,6 +96,40 @@
     </div>
   </div>
 
+  <details class="more-box">
+    <summary>MRP, loose sale, offer and GST</summary>
+    <div class="form-row">
+      <div class="form-group">
+        <label>MRP (₹)</label>
+        <input type="number" id="productMrp" min="0" step="0.01" placeholder="Printed on the pack">
+      </div>
+      <div class="form-group">
+        <label>Offer: buy + free</label>
+        <div class="pair"><input type="number" id="productOfferBuy" min="0" step="1" placeholder="2"><span>+</span><input type="number" id="productOfferFree" min="0" step="1" placeholder="1"></div>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Pieces in one pack (to sell loose)</label>
+        <input type="number" id="productPackSize" min="1" max="500" step="1" placeholder="e.g. 10 tablets in a strip">
+      </div>
+      <div class="form-group">
+        <label>One piece is called</label>
+        <input type="text" id="productLooseUnit" placeholder="Tablet">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>GST %</label>
+        <input type="number" id="productGstRate" list="gstRates" min="0" max="100" step="0.01" placeholder="0">
+      </div>
+      <div class="form-group">
+        <label>HSN code</label>
+        <input type="text" id="productHsn" placeholder="e.g. 3004">
+      </div>
+    </div>
+  </details>
+
   <div class="medical-only medical-box">
     <div class="medical-box-title">💊 Medicine details</div>
     <div class="form-row">
@@ -123,7 +157,8 @@
         <label>Rack / Shelf</label>
         <input type="text" id="productRack" placeholder="e.g. A-3">
       </div>
-      <label class="check-line"><input type="checkbox" id="productRx"> Prescription needed (Schedule H / H1)</label>
+      <label class="check-line"><input type="checkbox" id="productRx"> Prescription needed (Schedule H)</label>
+      <label class="check-line"><input type="checkbox" id="productH1"> Schedule H1 (register)</label>
     </div>
   </div>
 
@@ -190,6 +225,10 @@
   <div class="form-group">
     <label>City</label>
     <input type="text" id="supplierCity" placeholder="City">
+  </div>
+  <div class="form-group">
+    <label>GST number</label>
+    <input type="text" id="supplierGstin" placeholder="Optional">
   </div>
 
   <div style="display: flex; gap: 10px;">
@@ -543,9 +582,15 @@
     </div>
   </div>
 
-  <div class="form-group">
-    <label>City</label>
-    <input type="text" id="customerCity" placeholder="City">
+  <div class="form-row">
+    <div class="form-group">
+      <label>City</label>
+      <input type="text" id="customerCity" placeholder="City">
+    </div>
+    <div class="form-group">
+      <label>GST number (business customer)</label>
+      <input type="text" id="customerGstin" placeholder="Optional">
+    </div>
   </div>
 
   <div class="form-group">
@@ -576,6 +621,7 @@
   
   <div style="display: flex; gap: 10px; justify-content: flex-end;">
     <button class="btn-secondary" onclick="printInvoice()">🖨️ Print</button>
+    <button class="btn-secondary" onclick="sendBillOnWhatsApp()">WhatsApp</button>
     <button class="btn-success" id="saveInvoiceBtn" onclick="saveInvoiceFromPreview()">💾 Save Invoice</button>
     <button class="btn-secondary" onclick="closeModal('invoicePreviewModal')">Close</button>
   </div>
@@ -640,6 +686,40 @@
     </div>
   </div>
 
+  <details class="more-box">
+    <summary>MRP, loose sale, offer and GST</summary>
+    <div class="form-row">
+      <div class="form-group">
+        <label>MRP (₹)</label>
+        <input type="number" id="editProductMrp" min="0" step="0.01" placeholder="Printed on the pack">
+      </div>
+      <div class="form-group">
+        <label>Offer: buy + free</label>
+        <div class="pair"><input type="number" id="editProductOfferBuy" min="0" step="1" placeholder="2"><span>+</span><input type="number" id="editProductOfferFree" min="0" step="1" placeholder="1"></div>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Pieces in one pack (to sell loose)</label>
+        <input type="number" id="editProductPackSize" min="1" max="500" step="1" placeholder="e.g. 10 tablets in a strip">
+      </div>
+      <div class="form-group">
+        <label>One piece is called</label>
+        <input type="text" id="editProductLooseUnit" placeholder="Tablet">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>GST %</label>
+        <input type="number" id="editProductGstRate" list="gstRates" min="0" max="100" step="0.01" placeholder="0">
+      </div>
+      <div class="form-group">
+        <label>HSN code</label>
+        <input type="text" id="editProductHsn" placeholder="e.g. 3004">
+      </div>
+    </div>
+  </details>
+
   <div class="medical-only medical-box">
     <div class="medical-box-title">💊 Medicine details</div>
     <div class="form-row">
@@ -657,7 +737,8 @@
         <label>Rack / Shelf</label>
         <input type="text" id="editProductRack" placeholder="e.g. A-3">
       </div>
-      <label class="check-line"><input type="checkbox" id="editProductRx"> Prescription needed (Schedule H / H1)</label>
+      <label class="check-line"><input type="checkbox" id="editProductRx"> Prescription needed (Schedule H)</label>
+      <label class="check-line"><input type="checkbox" id="editProductH1"> Schedule H1 (register)</label>
     </div>
   </div>
 
@@ -704,9 +785,15 @@
     </div>
   </div>
 
-  <div class="form-group">
-    <label>City</label>
-    <input type="text" id="editCustomerCity" placeholder="City">
+  <div class="form-row">
+    <div class="form-group">
+      <label>City</label>
+      <input type="text" id="editCustomerCity" placeholder="City">
+    </div>
+    <div class="form-group">
+      <label>GST number (business customer)</label>
+      <input type="text" id="editCustomerGstin" placeholder="Optional">
+    </div>
   </div>
 
   <div class="form-group">
@@ -821,6 +908,10 @@
   <div class="form-group">
     <label>City</label>
     <input type="text" id="editSupplierCity" placeholder="City">
+  </div>
+  <div class="form-group">
+    <label>GST number</label>
+    <input type="text" id="editSupplierGstin" placeholder="Optional">
   </div>
 
   <div style="display: flex; gap: 10px;">
@@ -1017,5 +1108,152 @@
     <button class="btn-danger" onclick="restoreBackup()">Restore</button>
     <button class="btn-secondary" onclick="closeModal('restoreModal')">Cancel</button>
   </div>
+</div>
+</div>
+
+<datalist id="gstRates"><option value="0"><option value="5"><option value="18"><option value="40"></datalist>
+
+<!-- Purchase Bill Modal -->
+<div class="modal" id="purchaseModal">
+<div class="modal-content" style="max-width: 1100px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Supplier Bill Entry</h2>
+    <button class="close-btn" onclick="closeModal('purchaseModal')">&times;</button>
+  </div>
+  <div class="form-row purchase-head">
+    <div class="form-group">
+      <label>Supplier *</label>
+      <select id="purchaseSupplier"></select>
+    </div>
+    <div class="form-group">
+      <label>Bill No. *</label>
+      <input type="text" id="purchaseBillNo">
+    </div>
+    <div class="form-group">
+      <label>Bill date</label>
+      <input type="date" id="purchaseDate">
+    </div>
+  </div>
+  <div class="form-group">
+    <label>Add item</label>
+    <input type="text" id="purchaseSearch" autocomplete="off" placeholder="Type a name, or scan the barcode and press Enter" oninput="searchPurchaseProducts()" onkeydown="if (event.key === 'Enter') pickFirstPurchaseProduct()">
+    <div id="purchaseResults" class="pick-list"></div>
+  </div>
+  <div class="table-wrap">
+    <table class="table purchase-table">
+      <thead>
+        <tr><th>Item</th><th class="medical-only">Batch</th><th class="medical-only">Expiry</th><th>Qty</th><th>Free</th><th>Rate</th><th>GST %</th><th>Sell at</th><th>MRP</th><th>Amount</th><th></th></tr>
+      </thead>
+      <tbody id="purchaseItems"></tbody>
+    </table>
+  </div>
+  <p class="hint" style="margin-top: 8px;">Rate is the price of one pack before GST. The new cost and selling price are saved on the product.</p>
+  <div class="form-row purchase-head">
+    <div class="form-group">
+      <label>Discount (₹, before GST)</label>
+      <input type="number" id="purchaseDiscount" min="0" step="0.01" value="0" oninput="updatePurchaseTotal()">
+    </div>
+    <div class="form-group">
+      <label>Paid now</label>
+      <input type="number" id="purchasePaid" min="0" step="0.01" value="0">
+    </div>
+    <div class="form-group">
+      <label>Paid by</label>
+      <select id="purchaseMethod"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option></select>
+    </div>
+  </div>
+  <div id="purchaseTotal" class="info-strip"></div>
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="savePurchase()">Save Bill and Add Stock</button>
+    <button class="btn-secondary" onclick="closeModal('purchaseModal')">Cancel</button>
+  </div>
+</div>
+</div>
+
+<!-- Supplier Ledger Modal -->
+<div class="modal" id="supplierLedgerModal">
+<div class="modal-content" style="max-width: 760px;">
+  <div class="modal-header">
+    <h2 class="modal-title"><span id="supplierLedgerName"></span></h2>
+    <button class="close-btn" onclick="closeModal('supplierLedgerModal')">&times;</button>
+  </div>
+  <div class="khata-due">
+    <span>To pay</span>
+    <strong id="supplierDue">₹0</strong>
+  </div>
+  <div class="form-row khata-pay">
+    <div class="form-group">
+      <label>Amount</label>
+      <input type="number" id="supplierAmount" min="0" step="0.01" placeholder="0">
+    </div>
+    <div class="form-group">
+      <label>Paid by</label>
+      <select id="supplierMethod"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option></select>
+    </div>
+    <button class="btn-primary" onclick="saveSupplierPayment()">Pay Supplier</button>
+  </div>
+  <button class="btn-secondary btn-small" style="margin-bottom: 14px;" onclick="addSupplierOpening()">+ Old amount to pay (from before this app)</button>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Date</th><th>Details</th><th>Bill (+)</th><th>Paid (−)</th><th>Balance</th></tr></thead>
+      <tbody id="supplierLedger"></tbody>
+    </table>
+  </div>
+</div>
+</div>
+
+<!-- Same Salt Modal -->
+<div class="modal" id="alternativesModal">
+<div class="modal-content" style="max-width: 520px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Same salt, other brands</h2>
+    <button class="close-btn" onclick="closeModal('alternativesModal')">&times;</button>
+  </div>
+  <p id="alternativesInfo" class="hint"></p>
+  <div id="alternativesList" class="pick-list"></div>
+</div>
+</div>
+
+<!-- Import Products Modal -->
+<div class="modal" id="importModal">
+<div class="modal-content" style="max-width: 620px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Import Products</h2>
+    <button class="close-btn" onclick="closeModal('importModal')">&times;</button>
+  </div>
+  <p class="hint">Use an Excel (.xlsx) or CSV file with headings in the first row. <strong>Name</strong> and <strong>Price</strong> are needed; the rest is optional.</p>
+  <button class="btn-secondary" onclick="downloadImportSample()">Download sample file</button>
+  <div class="form-group" style="margin-top: 14px;">
+    <label>File</label>
+    <input type="file" id="importFile" accept=".xlsx,.csv" onchange="previewImport()">
+  </div>
+  <div id="importResult"></div>
+  <button class="btn-primary" id="importButton" style="display: none;" onclick="runImport()">Import</button>
+</div>
+</div>
+
+<!-- Barcode Labels Modal -->
+<div class="modal" id="labelsModal">
+<div class="modal-content" style="max-width: 620px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Barcode Labels</h2>
+    <button class="close-btn" onclick="closeModal('labelsModal')">&times;</button>
+  </div>
+  <div class="form-row">
+    <div class="form-group">
+      <label>Label size</label>
+      <select id="labelSize">
+        <option value="50x25">Label printer 50 × 25 mm</option>
+        <option value="38x25">Label printer 38 × 25 mm</option>
+        <option value="A4">A4 sheet, 5 in a row (38 × 21 mm)</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Search</label>
+      <input type="text" id="labelSearch" placeholder="Product name" oninput="renderLabelProducts()">
+    </div>
+  </div>
+  <div id="labelProducts" class="pick-list"></div>
+  <button class="btn-primary" style="margin-top: 14px;" onclick="printLabels()">🖨️ Print Labels</button>
 </div>
 </div>

@@ -37,6 +37,7 @@ def install_requirements():
         import flask
         import cryptography
         import psycopg
+        import openpyxl
     except ImportError:
         print("📦 Installing dependencies...")
         subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"])

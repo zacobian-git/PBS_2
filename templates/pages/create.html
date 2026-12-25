@@ -92,12 +92,12 @@
                     <span>Discount (%)</span>
                     <input type="number" id="invoiceDiscount" value="0" min="0" max="100" style="width: 70px; padding: 5px; border: 1px solid #ddd; border-radius: 6px; text-align: right; font-weight: 600;" oninput="updateInvoiceTotals()">
                 </div>
-                <div style="display: flex; justify-content: space-between; font-size: 14px; color: #666; align-items: center;">
+                <div class="simple-tax" style="display: flex; justify-content: space-between; font-size: 14px; color: #666; align-items: center;">
                     <span>Tax (%)</span>
                     <input type="number" id="invoiceTax" value="0" min="0" max="100" style="width: 70px; padding: 5px; border: 1px solid #ddd; border-radius: 6px; text-align: right; font-weight: 600;" oninput="updateInvoiceTotals()">
                 </div>
                 <div style="display: flex; justify-content: space-between; font-size: 14px; color: #666;">
-                    <span>Tax Amount</span>
+                    <span id="invoiceTaxLabel">Tax Amount</span>
                     <span id="invoiceTaxAmount" style="font-weight: 600; color: #333;">₹0.00</span>
                 </div>
                 <div style="margin-top: 10px; padding-top: 15px; border-top: 2px dashed #e0e0e0;">

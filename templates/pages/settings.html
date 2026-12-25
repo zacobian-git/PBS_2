@@ -76,6 +76,25 @@
           <label>GST/Tax Number</label>
           <input type="text" id="gstNumber" placeholder="e.g., 27AABKT1234G1Z0">
         </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>GST on bills</label>
+            <select id="gstMode">
+              <option value="off">One tax % on the whole bill</option>
+              <option value="item">Each item's own GST, included in the price</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Bill printer</label>
+            <select id="printSize">
+              <option value="A4">A4 page</option>
+              <option value="80">Thermal 80 mm</option>
+              <option value="58">Thermal 58 mm</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Logo</label>
           <div style="display: flex; align-items: center; gap: 15px; background: #f9f9f9; padding: 15px; border-radius: 8px; border: 1px solid #eee;">
             <div id="logoPreviewContainer" style="width: 80px; height: 80px; border: 1px dashed #ccc; border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #fff;">
               <img id="logoPreview" src="" style="max-width: 100%; max-height: 100%; display: none;">
@@ -238,6 +257,11 @@
 
     <!-- Other Settings Tab -->
     <div id="other-settings" class="settings-tab-content" style="display: none;">
+      <div id="networkCard" class="backup-card" style="display: none; max-width: 600px;">
+        <h4>📱 Use on phones in the shop</h4>
+        <label class="check-line" style="margin-bottom: 10px;"><input type="checkbox" id="lanAccess" onchange="saveNetwork()"> Allow phones and computers on the shop's Wi-Fi</label>
+        <p id="networkInfo" class="info-strip"></p>
+      </div>
       <div style="background: white; border-radius: 10px; padding: 25px; border: 1px solid #e0e0e0; max-width: 600px;">
         <h3 style="margin-bottom: 20px; font-size: 16px; font-weight: 600; color: #2c3e3a;">System Preferences</h3>
         

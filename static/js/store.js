@@ -42,23 +42,28 @@ function isMedical() {
 // CSS hides .medical-only parts for a general store
 function applyShopType(type) {
   document.body.dataset.shopType = type || 'general';
+  document.body.dataset.gst = allData.settings?.gstMode || 'off';
 }
 
 // ============ MEDICINE DETAILS ============
-function readMedicineFields(prefix) {
+function readExtraFields(prefix) {
   return {
     genericName: document.getElementById(`${prefix}GenericName`).value.trim(),
     manufacturer: document.getElementById(`${prefix}Manufacturer`).value.trim(),
     rack: document.getElementById(`${prefix}Rack`).value.trim(),
-    prescriptionRequired: document.getElementById(`${prefix}Rx`).checked
+    prescriptionRequired: document.getElementById(`${prefix}Rx`).checked,
+    scheduleH1: document.getElementById(`${prefix}H1`).checked,
+    ...readRetailFields(prefix)
   };
 }
 
-function fillMedicineFields(prefix, product) {
+function fillExtraFields(prefix, product) {
   document.getElementById(`${prefix}GenericName`).value = product.genericName || '';
   document.getElementById(`${prefix}Manufacturer`).value = product.manufacturer || '';
   document.getElementById(`${prefix}Rack`).value = product.rack || '';
   document.getElementById(`${prefix}Rx`).checked = Boolean(product.prescriptionRequired);
+  document.getElementById(`${prefix}H1`).checked = Boolean(product.scheduleH1);
+  fillRetailFields(prefix, product);
 }
 
 function formatExpiry(date) {
@@ -77,7 +82,7 @@ function medicineInfo(product) {
   const text = [product.genericName, product.rack && `Rack ${product.rack}`].filter(Boolean).join(' • ');
   return `
     ${text ? `<div class="sub-line">${esc(text)}</div>` : ''}
-    ${product.prescriptionRequired ? '<span class="badge badge-danger">Rx</span>' : ''}
+    ${product.prescriptionRequired ? `<span class="badge badge-danger">${product.scheduleH1 ? 'H1' : 'Rx'}</span>` : ''}
     ${product.nearestExpiry ? expiryBadge(product.nearestExpiry) : ''}
   `;
 }
@@ -100,7 +105,7 @@ function renderExpiryLists() {
           <div class="expiry-row ${expired ? 'expired' : ''}">
             <div>
               <strong>${esc(b.productName)}</strong>
-              <div class="sub-line">Batch ${esc(b.batchNo || '-')}${b.rack ? ` • Rack ${esc(b.rack)}` : ''} • ${esc(b.quantity)} ${esc(b.unit || '')}</div>
+              <div class="sub-line">Batch ${esc(b.batchNo || '-')}${b.rack ? ` • Rack ${esc(b.rack)}` : ''} • ${formatQty(b.quantity)} ${esc(b.unit || '')}</div>
             </div>
             <div class="row-actions">
               ${expiryBadge(b.expiryDate)}
@@ -114,7 +119,7 @@ function renderExpiryLists() {
 
 async function writeOffBatch(batchId) {
   const batch = allData.batches.find(b => b.id === batchId);
-  if (!batch || !confirm(`Remove ${batch.quantity} of ${batch.productName} (batch ${batch.batchNo || '-'}) from stock?`)) return;
+  if (!batch || !confirm(`Remove ${formatQty(batch.quantity)} of ${batch.productName} (batch ${batch.batchNo || '-'}) from stock?`)) return;
   try {
     await postJson('/stock-movements', {
       productId: batch.productId, batchId, type: 'out', quantity: batch.quantity, reason: 'Expired'
@@ -266,13 +271,16 @@ function saveOldDue() {
   });
 }
 
+function whatsAppLink(phone, text) {
+  let digits = (phone || '').replace(/\D/g, '').replace(/^0+/, '');
+  if (digits.length === 10) digits = `91${digits}`;
+  if (digits.length < 11) return null;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
 function reminderLink(entry) {
-  let phone = (entry.phone || '').replace(/\D/g, '').replace(/^0+/, '');
-  if (phone.length === 10) phone = `91${phone}`;
-  if (phone.length < 11) return null;
   const shop = allData.settings.businessName || 'hamari dukaan';
-  const text = `Namaste ${entry.name} ji, ${shop} mein aapka ${rupees(entry.due)} udhaar baaki hai. Kripya samay par jama kar dein. Dhanyavaad!`;
-  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  return whatsAppLink(entry.phone, `Namaste ${entry.name} ji, ${shop} mein aapka ${rupees(entry.due)} udhaar baaki hai. Kripya samay par jama kar dein. Dhanyavaad!`);
 }
 
 // Opens WhatsApp with the message filled in. The shopkeeper presses send.
@@ -292,8 +300,13 @@ function canReturn(invoice) {
   return allowedPages.includes('returns') && invoice.kind === 'sale' && invoice.items.some(i => leftToReturn(i) > 0);
 }
 
+// Items sold loose are returned in tablets or pieces, not in packs
+function unitsPerPack(item) {
+  return item.looseUnit ? item.packSize : 1;
+}
+
 function leftToReturn(item) {
-  return Math.round((item.quantity - (item.returnedQty || 0)) * 1000) / 1000;
+  return Math.round((item.quantity - (item.returnedQty || 0)) * unitsPerPack(item) * 1000) / 1000;
 }
 
 async function loadReturnsPage() {
@@ -306,7 +319,7 @@ async function loadReturnsPage() {
             <td>${shortDate(r.returnDate)}</td>
             <td>${esc(r.invoiceNo)}</td>
             <td>${esc(r.customerName || 'Walk-in Customer')}</td>
-            <td>${r.items.map(i => `${esc(i.name)} × ${esc(i.quantity)}${i.restocked ? '' : ' <span class="sub-line">not restocked</span>'}`).join('<br>') || 'Whole bill'}</td>
+            <td>${r.items.map(i => `${esc(i.name)} × ${esc(itemQty(i))}${i.restocked ? '' : ' <span class="sub-line">not restocked</span>'}`).join('<br>') || 'Whole bill'}</td>
             <td>${esc(r.reason || '-')}</td>
             <td>${rupees(r.totalAmount)}</td>
             <td>${r.refundAmount > 0 && r.status === 'Approved' ? `${rupees(r.refundAmount)} <span class="sub-line">${esc(r.refundMethod || '')}</span>` : '-'}</td>
@@ -367,7 +380,7 @@ function selectReturnInvoice(invoiceId) {
     return `
       <tr data-item-id="${item.id}">
         <td>${esc(item.description)}${batchLine(item)}</td>
-        <td>${esc(item.quantity)}${item.returnedQty > 0 ? `<div class="sub-line">${esc(item.returnedQty)} returned</div>` : ''}</td>
+        <td>${esc(itemQty(item))}${item.returnedQty > 0 ? `<div class="sub-line">${esc(itemQty(item, item.returnedQty))} returned</div>` : ''}</td>
         <td><input type="number" class="return-qty" value="0" min="0" max="${left}" step="any" ${left > 0 ? '' : 'disabled'} oninput="updateReturnSummary()">
           ${left > 0 ? `<button class="btn-secondary btn-small" onclick="fillReturnQty(this, ${left})">All</button>` : ''}</td>
         <td><input type="checkbox" class="return-restock" checked title="Untick for damaged or expired items"></td>
@@ -387,6 +400,7 @@ function readReturnItems() {
   return [...document.querySelectorAll('#returnItems tr')].map(row => ({
     invoiceItemId: Number(row.dataset.itemId),
     quantity: parseFloat(row.querySelector('.return-qty').value) || 0,
+    loose: Boolean(returnInvoice.items.find(i => i.id === Number(row.dataset.itemId)).looseUnit),
     restock: row.querySelector('.return-restock').checked
   })).filter(item => item.quantity > 0);
 }
@@ -397,7 +411,10 @@ function updateReturnSummary() {
   const items = readReturnItems();
   const remaining = roundMoney(inv.total - (inv.returnedAmount || 0));
   const everything = inv.items.every(i => leftToReturn(i) === (items.find(r => r.invoiceItemId === i.id)?.quantity || 0));
-  const goods = items.reduce((sum, r) => sum + r.quantity * inv.items.find(i => i.id === r.invoiceItemId).price, 0);
+  const goods = items.reduce((sum, r) => {
+    const item = inv.items.find(i => i.id === r.invoiceItemId);
+    return sum + r.quantity / unitsPerPack(item) * item.price;
+  }, 0);
   const value = everything ? remaining
     : Math.min(inv.subtotal > 0 ? roundMoney(goods * inv.total / inv.subtotal) : 0, remaining);
   const refund = Math.max(roundMoney(inv.paidAmount - (remaining - value)), 0);

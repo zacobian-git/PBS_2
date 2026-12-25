@@ -34,7 +34,7 @@ try:
         init_database,
         reset_database as reset_all_data,
     )
-    from . import backup, sales
+    from . import accounts, backup, catalog, purchases, sales
     from .errors import BusinessError
     from .security import check_new_password, init_security, password_matches, public_user, set_password
 except ImportError:
@@ -47,7 +47,10 @@ except ImportError:
         init_database,
         reset_database as reset_all_data,
     )
+    import accounts
     import backup
+    import catalog
+    import purchases
     import sales
     from errors import BusinessError
     from security import check_new_password, init_security, password_matches, public_user, set_password
@@ -91,9 +94,13 @@ PAGE_ROUTES = {
     'settings': '/settings',
     'khata': '/khata',
     'returns': '/returns',
+    'purchases': '/purchases',
+    'daybook': '/daybook',
 }
 
+GSTIN_PATTERN = re.compile(r'\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]')
 LOGO_PATTERN = re.compile(r'data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*')
+MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_LOGO_LENGTH = 2_800_000  # a 2 MB image in base64
 
 
@@ -110,6 +117,18 @@ def find_available_port(start_port=5000, max_attempts=10):
         except OSError:
             continue
     return None
+
+
+def local_address():
+    """This computer's address on the local network."""
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.connect(('10.255.255.255', 1))  # picks the network card, sends nothing
+            return sock.getsockname()[0]
+        except OSError:
+            return '127.0.0.1'
+
 
 # Ensure data directory exists
 os.makedirs(os.path.dirname(DATABASE_FILE), exist_ok=True)
@@ -225,6 +244,14 @@ def create_app():
     def returns_page():
         return render_frontend('returns')
 
+    @app.route("/purchases")
+    def purchases_page():
+        return render_frontend('purchases')
+
+    @app.route("/daybook")
+    def daybook_page():
+        return render_frontend('daybook')
+
     # ==================== SETTINGS ====================
     @app.route('/api/settings', methods=['GET'])
     def get_settings():
@@ -245,6 +272,13 @@ def create_app():
             raise BusinessError('Logo must be a PNG, JPG, GIF or WebP image under 2 MB')
         if data.get('shopType', 'general') not in ('general', 'medical'):
             raise BusinessError('Unknown shop type')
+        if data.get('printSize', 'A4') not in ('A4', '80', '58'):
+            raise BusinessError('Unknown print size')
+        gst_number = (data.get('gstNumber') or '').strip().upper()
+        if data.get('gstMode', 'off') not in ('off', 'item'):
+            raise BusinessError('Unknown GST setting')
+        if data.get('gstMode') == 'item' and not GSTIN_PATTERN.fullmatch(gst_number):
+            raise BusinessError('Enter your 15-character GST number to make GST bills')
         tax_rate = float(sales.number(data.get('taxRate') or 0, 'Tax rate', maximum=100))
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -253,6 +287,7 @@ def create_app():
             businessName = ?, businessEmail = ?, businessPhone = ?,
             businessAddress = ?, invoicePrefix = ?, currency = ?, logo = ?,
             taxRate = ?, taxName = ?, gstNumber = ?,
+            gstMode = COALESCE(?, gstMode), printSize = COALESCE(?, printSize),
             shopType = COALESCE(?, shopType), drugLicenseNo = COALESCE(?, drugLicenseNo),
             enableLoyalty = ?, enableSubscriptions = ?, enableExpenses = ?,
             updatedAt = CURRENT_TIMESTAMP
@@ -267,7 +302,9 @@ def create_app():
             logo,
             tax_rate,
             data.get('taxName', 'Tax'),
-            data.get('gstNumber', ''),
+            gst_number,
+            data.get('gstMode'),
+            data.get('printSize'),
             data.get('shopType'),
             data.get('drugLicenseNo'),
             data.get('enableLoyalty', 1),
@@ -469,10 +506,10 @@ def create_app():
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute('''
-            INSERT INTO Customers (id, name, email, phone, city, address, loyaltyTier)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO Customers (id, name, email, phone, city, address, loyaltyTier, gstin)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ''', (customer_id, data.get('name'), data.get('email'), data.get('phone'),
-              data.get('city'), data.get('address'), 'Bronze'))
+              data.get('city'), data.get('address'), 'Bronze', data.get('gstin')))
         conn.commit()
         cursor.execute('SELECT * FROM Customers WHERE id = ?', (customer_id,))
         customer = row_to_dict(cursor.fetchone())
@@ -487,10 +524,10 @@ def create_app():
         cursor.execute('''
             UPDATE Customers SET
             name = ?, email = ?, phone = ?, city = ?, address = ?,
-            loyaltyTier = COALESCE(?, loyaltyTier), updatedAt = CURRENT_TIMESTAMP
+            loyaltyTier = COALESCE(?, loyaltyTier), gstin = COALESCE(?, gstin), updatedAt = CURRENT_TIMESTAMP
             WHERE id = ?
         ''', (data.get('name'), data.get('email'), data.get('phone'),
-              data.get('city'), data.get('address'), data.get('loyaltyTier'), customer_id))
+              data.get('city'), data.get('address'), data.get('loyaltyTier'), data.get('gstin'), customer_id))
         conn.commit()
         cursor.execute('SELECT * FROM Customers WHERE id = ?', (customer_id,))
         customer = row_to_dict(cursor.fetchone())
@@ -522,95 +559,35 @@ def create_app():
         conn.close()
         return jsonify(products)
 
-    def product_values(data):
-        """Validated name and numbers of a product form."""
-        if not (data.get('name') or '').strip():
-            raise BusinessError('Product name required')
-        return (data['name'].strip(),
-                float(sales.number(data.get('price'), 'Price')),
-                float(sales.number(data.get('cost') or 0, 'Cost')),
-                float(sales.number(data.get('stock') or 0, 'Stock')),
-                float(sales.number(data.get('minStock', 10), 'Minimum stock')))
+    def product_response(cursor, product_id):
+        product = row_to_dict(cursor.execute('SELECT * FROM Products WHERE id = ?', (product_id,)).fetchone())
+        return {'success': True, 'product': product}
 
     @app.route('/api/products', methods=['POST'])
     def create_product():
-        data = request.get_json()
-        name, price, cost, stock, min_stock = product_values(data)
-        product_id = str(uuid.uuid4())
-        
-        # Auto-generate SKU if not provided
-        sku = data.get('sku')
-        if not sku:
-            category = data.get('category') or ''
-            sku_prefix = f"{name[:3].upper()}{category[:2].upper()}"
-            
-            # Find the highest existing SKU suffix for this prefix
-            conn_check = get_db_connection()
-            cursor_check = conn_check.cursor()
-            cursor_check.execute("SELECT sku FROM Products WHERE sku LIKE ? ORDER BY sku DESC LIMIT 1", (f"{sku_prefix}%",))
-            last_sku = cursor_check.fetchone()
-            conn_check.close()
-            
-            if last_sku and last_sku['sku'] and last_sku['sku'].startswith(sku_prefix):
-                try:
-                    last_suffix = int(last_sku['sku'][len(sku_prefix):])
-                    new_suffix = last_suffix + 1
-                except ValueError:
-                    new_suffix = 1 # Fallback if suffix is not a number
-            else:
-                new_suffix = 1
-            
-            sku = f"{sku_prefix}{new_suffix:04d}"
-
-        # Generate a simple barcode from the SKU
-        barcode = data.get('barcode')
-        if not barcode:
-            barcode = sku # Use SKU as barcode for simplicity
-
         with sales.transaction() as cursor:
-            try:
-                cursor.execute('''
-                    INSERT INTO Products (id, name, category, unit, price, cost, stock, minStock, sku, barcode,
-                                          genericName, manufacturer, rack, prescriptionRequired)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ''', (product_id, name, data.get('category'), data.get('unit', 'Pieces'),
-                      price, cost, stock, min_stock, sku, barcode,
-                      data.get('genericName'), data.get('manufacturer'), data.get('rack'),
-                      int(bool(data.get('prescriptionRequired')))))
-            except sqlite3.IntegrityError:
-                raise BusinessError('SKU or barcode already exists')
-            if stock > 0:
-                sales.add_to_batch(cursor, product_id, data.get('batchNo'), data.get('expiryDate'), stock)
-            product = row_to_dict(cursor.execute('SELECT * FROM Products WHERE id = ?', (product_id,)).fetchone())
-        return jsonify({'success': True, 'product': product})
+            result = product_response(cursor, catalog.create_product(cursor, request.get_json()))
+        return jsonify(result)
+
+    @app.route('/api/products/import', methods=['POST'])
+    def import_products():
+        """Excel or CSV file. With preview=1 nothing is saved."""
+        file = request.files.get('file')
+        if not file:
+            raise BusinessError('Choose a file')
+        content = file.read(MAX_IMPORT_BYTES + 1)
+        if len(content) > MAX_IMPORT_BYTES:
+            raise BusinessError('The file can be at most 5 MB')
+        with sales.transaction() as cursor:
+            result = catalog.import_products(cursor, file.filename or '', content, request.form.get('preview') == '1')
+        return jsonify({'success': True, **result})
 
     @app.route('/api/products/<product_id>', methods=['PUT'])
     def update_product(product_id):
-        data = request.get_json()
-        name, price, cost, stock, min_stock = product_values(data)
         with sales.transaction() as cursor:
-            old = cursor.execute('SELECT * FROM Products WHERE id = ? AND isActive = 1', (product_id,)).fetchone()
-            if not old:
-                raise BusinessError('Product not found', 404)
-            sku = data.get('sku') or None
-            # The form has no barcode field: keep the barcode, unless it was just the SKU
-            barcode = data.get('barcode') or (sku if old['barcode'] == old['sku'] else old['barcode'])
-            try:
-                cursor.execute('''
-                    UPDATE Products SET
-                    name = ?, category = ?, unit = ?, price = ?, cost = ?, minStock = ?,
-                    sku = ?, barcode = ?, genericName = ?, manufacturer = ?, rack = ?,
-                    prescriptionRequired = ?, updatedAt = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                ''', (name, data.get('category'), data.get('unit'), price, cost, min_stock, sku, barcode,
-                      data.get('genericName', old['genericName']), data.get('manufacturer', old['manufacturer']),
-                      data.get('rack', old['rack']),
-                      int(bool(data.get('prescriptionRequired', old['prescriptionRequired']))), product_id))
-            except sqlite3.IntegrityError:
-                raise BusinessError('SKU or barcode already exists')
-            sales.set_stock_total(cursor, product_id, sales.number(data.get('stock') or 0, 'Stock'))
-            product = row_to_dict(cursor.execute('SELECT * FROM Products WHERE id = ?', (product_id,)).fetchone())
-        return jsonify({'success': True, 'product': product})
+            catalog.update_product(cursor, product_id, request.get_json())
+            result = product_response(cursor, product_id)
+        return jsonify(result)
 
     @app.route('/api/products/<product_id>', methods=['DELETE'])
     def delete_product(product_id):
@@ -645,7 +622,9 @@ def create_app():
             
             # Save to a byte stream
             buffer = io.BytesIO()
-            barcode_instance.write(buffer)
+            # On a label the picture is stretched, so it has no text in it
+            options = {'write_text': False, 'module_width': 0.35} if request.args.get('plain') else None
+            barcode_instance.write(buffer, options)
             buffer.seek(0)
             
             return send_file(buffer, mimetype='image/png')
@@ -682,10 +661,10 @@ def create_app():
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute('''
-            INSERT INTO Suppliers (id, name, contactPerson, email, phone, city)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO Suppliers (id, name, contactPerson, email, phone, city, gstin)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         ''', (supplier_id, data.get('name'), data.get('contactPerson'), 
-              data.get('email'), data.get('phone'), data.get('city')))
+              data.get('email'), data.get('phone'), data.get('city'), data.get('gstin')))
         conn.commit()
         cursor.execute('SELECT * FROM Suppliers WHERE id = ?', (supplier_id,))
         supplier = row_to_dict(cursor.fetchone())
@@ -700,10 +679,10 @@ def create_app():
         cursor.execute('''
             UPDATE Suppliers SET
             name = ?, contactPerson = ?, email = ?, phone = ?, city = ?,
-            updatedAt = CURRENT_TIMESTAMP
+            gstin = COALESCE(?, gstin), updatedAt = CURRENT_TIMESTAMP
             WHERE id = ?
         ''', (data.get('name'), data.get('contactPerson'), data.get('email'),
-              data.get('phone'), data.get('city'), supplier_id))
+              data.get('phone'), data.get('city'), data.get('gstin'), supplier_id))
         conn.commit()
         cursor.execute('SELECT * FROM Suppliers WHERE id = ?', (supplier_id,))
         supplier = row_to_dict(cursor.fetchone())
@@ -899,7 +878,8 @@ def create_app():
             invoice['dueAmount'] = round(net - invoice['paidAmount'], 2)
         cursor.execute(f'''
             SELECT ii.id, ii.invoiceId, ii.productId, ii.description, ii.quantity, ii.price, ii.cost,
-                   ii.batchNo, ii.expiryDate, ii.returnedQty, ii.restockedQty
+                   ii.batchNo, ii.expiryDate, ii.returnedQty, ii.restockedQty, ii.packSize, ii.looseUnit,
+                   ii.listPrice, ii.offer, ii.mrp, ii.hsn, ii.gstRate, ii.taxable, ii.gstAmount
             FROM InvoiceItems ii {where.replace('i.id', 'ii.invoiceId')}
             ORDER BY ii.id
         ''', params)
@@ -955,6 +935,107 @@ def create_app():
             invoice = fetch_invoices(cursor, invoice_id)[0]
         return jsonify(invoice)
 
+    # ==================== PURCHASES AND SUPPLIER DUES ====================
+    def read(function, *args):
+        """Answer with the result of a read-only function."""
+        conn = get_db_connection()
+        try:
+            return jsonify(function(conn.cursor(), *args))
+        finally:
+            conn.close()
+
+    @app.route('/api/purchases', methods=['GET'])
+    def get_purchases():
+        return read(purchases.list_purchases)
+
+    @app.route('/api/purchases', methods=['POST'])
+    def create_purchase():
+        with sales.transaction() as cursor:
+            purchases.create_purchase(cursor, request.get_json())
+        return jsonify({'success': True})
+
+    @app.route('/api/purchases/<purchase_id>', methods=['DELETE'])
+    def delete_purchase(purchase_id):
+        with sales.transaction() as cursor:
+            purchases.delete_purchase(cursor, purchase_id)
+        return jsonify({'success': True})
+
+    @app.route('/api/supplier-dues', methods=['GET'])
+    def get_supplier_dues():
+        return read(purchases.supplier_dues)
+
+    @app.route('/api/supplier-dues/<supplier_id>', methods=['GET'])
+    def get_supplier_ledger(supplier_id):
+        return read(purchases.supplier_ledger, supplier_id)
+
+    @app.route('/api/supplier-dues/<supplier_id>/payments', methods=['POST'])
+    def pay_supplier(supplier_id):
+        with sales.transaction() as cursor:
+            purchases.pay_supplier(cursor, supplier_id, request.get_json())
+        return jsonify({'success': True})
+
+    @app.route('/api/supplier-dues/<supplier_id>/opening', methods=['POST'])
+    def add_supplier_opening(supplier_id):
+        with sales.transaction() as cursor:
+            purchases.add_opening_due(cursor, supplier_id, request.get_json())
+        return jsonify({'success': True})
+
+    @app.route('/api/order-list', methods=['GET'])
+    def get_order_list():
+        return read(purchases.order_list)
+
+    # ==================== GST, REGISTER, REFILLS AND DAY CLOSE ====================
+    @app.route('/api/reports/gst', methods=['GET'])
+    def get_gst_report():
+        return read(accounts.gst_report, request.args.get('month'))
+
+    @app.route('/api/reports/prescriptions', methods=['GET'])
+    def get_prescription_register():
+        return read(accounts.prescription_register, request.args.get('month'))
+
+    @app.route('/api/refills', methods=['GET'])
+    def get_refills():
+        return read(accounts.refills)
+
+    @app.route('/api/refills/<invoice_id>/done', methods=['POST'])
+    def finish_refill(invoice_id):
+        with sales.transaction() as cursor:
+            accounts.finish_refill(cursor, invoice_id)
+        return jsonify({'success': True})
+
+    @app.route('/api/daybook', methods=['GET'])
+    def get_daybook():
+        return read(accounts.day_summary, request.args.get('day'))
+
+    @app.route('/api/daybook', methods=['POST'])
+    def close_day():
+        with sales.transaction() as cursor:
+            accounts.close_day(cursor, request.get_json(), g.user['fullName'] or g.user['username'])
+        return jsonify({'success': True})
+
+    @app.route('/api/daybook/history', methods=['GET'])
+    def get_day_history():
+        return read(accounts.day_history)
+
+    # ==================== PHONES ON THE SHOP'S WI-FI ====================
+    def network_status(cursor):
+        wanted = bool(cursor.execute('SELECT lanAccess FROM Settings WHERE id = 1').fetchone()[0])
+        active = APP_HOST not in ('127.0.0.1', 'localhost')
+        return {'enabled': wanted, 'active': active, 'fixed': 'PBS_HOST' in os.environ,
+                'address': f'http://{local_address()}:{ACTUAL_PORT}'}
+
+    @app.route('/api/network', methods=['GET'])
+    def get_network():
+        return read(network_status)
+
+    @app.route('/api/network', methods=['PUT'])
+    def update_network():
+        """Takes effect when the app is started again."""
+        with sales.transaction() as cursor:
+            cursor.execute('UPDATE Settings SET lanAccess = ? WHERE id = 1',
+                           (int(bool(request.get_json().get('enabled'))),))
+        return read(network_status)
+
     # ==================== UDHAAR KHATA ====================
     @app.route('/api/khata', methods=['GET'])
     def get_khata():
@@ -1000,8 +1081,9 @@ def create_app():
         for ret in returns:
             ret['items'] = []
         cursor.execute('''
-            SELECT ri.returnId, ri.quantity, ri.restocked, p.name
+            SELECT ri.returnId, ri.quantity, ri.restocked, p.name, p.unit, ii.packSize, ii.looseUnit
             FROM ReturnItems ri JOIN Products p ON ri.productId = p.id
+            LEFT JOIN InvoiceItems ii ON ri.invoiceItemId = ii.id
         ''')
         for item in rows_to_list(cursor.fetchall()):
             by_id[item.pop('returnId')]['items'].append(item)
@@ -1410,7 +1492,7 @@ def create_app():
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (expense_id, expense_no, data.get('category'), data.get('vendorId'),
                   data.get('description'), amount, total_amount,
-                  data.get('expenseDate', datetime.now().isoformat()),
+                  data.get('expenseDate') or date.today().isoformat(),
                   data.get('paymentMethod', 'Cash'), data.get('referenceNo'),
                   data.get('status', 'Paid'), data.get('locationId'), data.get('notes')))
             
@@ -1820,8 +1902,15 @@ def main():
     print("STARTING: Prakash Advanced Invoice System...")
     print("   Installing dependencies if needed...")
 
+    global ACTUAL_PORT, APP_HOST
+    init_database()
+    if 'PBS_HOST' not in os.environ:
+        conn = get_db_connection()
+        if conn.execute('SELECT lanAccess FROM Settings WHERE id = 1').fetchone()[0]:
+            APP_HOST = '0.0.0.0'
+        conn.close()
+
     # Find available port
-    global ACTUAL_PORT
     ACTUAL_PORT = find_available_port(APP_PORT, 10)
     if not ACTUAL_PORT:
         print(f"ERROR: Cannot find available port starting from {APP_PORT}")

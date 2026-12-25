@@ -1,0 +1,36 @@
+<!-- Purchases -->
+  <div class="page" id="purchases">
+    <div class="page-header">
+      <h1 class="page-title">Purchases</h1>
+      <button class="btn-primary" onclick="showPurchaseModal()">+ Supplier Bill</button>
+    </div>
+    <div class="tab-buttons">
+      <button class="tab-btn active" onclick="showPurchaseTab('bills')">Bills</button>
+      <button class="tab-btn" onclick="showPurchaseTab('dues')">Supplier Dues</button>
+      <button class="tab-btn" onclick="showPurchaseTab('order')">Order List</button>
+    </div>
+
+    <div class="purchase-tab" id="billsPurchaseTab">
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Date</th><th>Bill No.</th><th>Supplier</th><th>Items</th><th>GST</th><th>Total</th><th>Action</th></tr></thead>
+          <tbody id="purchasesTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="purchase-tab" id="duesPurchaseTab" style="display: none;">
+      <div id="supplierDuesTotal" class="info-strip"></div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Supplier</th><th>Phone</th><th>To pay</th><th>Action</th></tr></thead>
+          <tbody id="supplierDuesTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="purchase-tab" id="orderPurchaseTab" style="display: none;">
+      <p class="hint">Products at or below their minimum stock. Change the quantity, then send the list to the supplier.</p>
+      <div id="orderList"></div>
+    </div>
+  </div>

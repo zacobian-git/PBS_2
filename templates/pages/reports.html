@@ -7,6 +7,8 @@
     <div class="tab-buttons">
       <button class="tab-btn active" onclick="showReportTab('sales')">Sales Report</button>
       <button class="tab-btn" onclick="showReportTab('inventory')">Inventory Report</button>
+      <button class="tab-btn" onclick="showReportTab('gst')">GST</button>
+      <button class="tab-btn medical-only" onclick="showReportTab('register')">Prescription Register</button>
     </div>
 
     <div id="salesReportTab" class="report-tab active">
@@ -34,5 +36,23 @@
           <div id="inventoryStatus" style="font-size: 13px;">Loading...</div>
         </div>
       </div>
+    </div>
+
+    <div id="gstReportTab" class="report-tab" style="display: none;">
+      <div class="row-actions report-tools">
+        <input type="month" id="gstMonth" class="search-box" onchange="loadGstReport()">
+        <button class="btn-secondary" onclick="downloadGstSales()">Sales for CA (CSV)</button>
+        <button class="btn-secondary" onclick="downloadGstPurchases()">Purchases for CA (CSV)</button>
+      </div>
+      <div id="gstReport"></div>
+    </div>
+
+    <div id="registerReportTab" class="report-tab" style="display: none;">
+      <div class="row-actions report-tools">
+        <input type="month" id="registerMonth" class="search-box" onchange="loadRegister()">
+        <label class="check-line"><input type="checkbox" id="registerH1" checked onchange="renderRegister()"> Only Schedule H1</label>
+        <button class="btn-secondary" onclick="printRegister()">🖨️ Print</button>
+      </div>
+      <div class="table-wrap" id="registerTable"></div>
     </div>
   </div>

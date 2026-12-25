@@ -1,15 +1,18 @@
 """Run with: python -m unittest discover tests"""
 
+import io
 import os
 import sqlite3
 import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import psycopg  # noqa: E402
+from openpyxl import Workbook  # noqa: E402
 
 from app import backup, sales  # noqa: E402
 from app.database import get_db_path, init_database  # noqa: E402
@@ -424,6 +427,186 @@ class StoreTest(AppTest):
         self.refused(403, 'POST', '/api/returns', client=cashier, invoiceId='x')
 
 
+class RetailTest(AppTest):
+    """Loose sale, offers, MRP, GST, purchases, day close and import."""
+
+    def settings(self, **changes):
+        self.ok('POST', '/api/settings', **{**self.ok('GET', '/api/settings'), **changes})
+
+    def gst(self):
+        self.settings(gstMode='item', gstNumber='27AABKT1234G1Z0')
+
+    def supplier(self):
+        return self.ok('POST', '/api/suppliers', name='Agency', phone='9876543210')['supplier']['id']
+
+    def purchase(self, supplier, *items, billNo='B1', **extra):
+        self.ok('POST', '/api/purchases', supplierId=supplier, billNo=billNo, items=list(items), **extra)
+
+    def sale(self, product, quantity, mode, **extra):
+        return self.ok('POST', '/api/pos/sale', items=[{'productId': product, 'quantity': quantity, 'mode': mode}], **extra)
+
+    def test_loose_tablets_never_drift(self):
+        med = self.product('Dolo', stock=2, price=30, unit='Strip', packSize=15, looseUnit='Tablet',
+                           batchNo='B1', expiryDate='2099-01')
+        for _ in range(29):
+            self.sale(med, 1, 'loose')
+        self.assertAlmostEqual(self.stock(med), 1 / 15, places=5)
+        self.refused(400, 'POST', '/api/pos/sale', items=[{'productId': med, 'quantity': 2, 'mode': 'loose'}])
+        bill = self.sale(med, 1, 'loose')
+        self.assertEqual((bill['total'], self.stock(med), self.ok('GET', '/api/batches')), (2, 0, []))
+        self.assertEqual(self.ok('GET', '/api/dashboard/stats')['totalRevenue'], 60)
+
+    def test_loose_across_batches_and_return(self):
+        med = self.product('Dolo', stock=1, price=30, unit='Strip', packSize=15, batchNo='B1', expiryDate='2098-01')
+        self.ok('POST', '/api/stock-movements', productId=med, type='in', quantity=1, batchNo='B2', expiryDate='2099-01')
+        bill = self.sale(med, 20, 'loose')
+        self.assertEqual([(i['batchNo'], round(i['quantity'] * 15, 2)) for i in bill['items']], [('B1', 15), ('B2', 5)])
+        self.assertEqual(bill['total'], 40)
+        ret = lambda n: {'invoiceId': bill['id'], 'items': [{'invoiceItemId': bill['items'][1]['id'], 'quantity': n, 'loose': True}]}
+        self.refused(400, 'POST', '/api/returns', **ret(6))
+        self.assertEqual(self.ok('POST', '/api/returns', **ret(2))['return']['refundAmount'], 4)
+        self.assertAlmostEqual(self.stock(med), 12 / 15, places=5)
+        self.assertEqual(self.ok('POST', '/api/returns', **ret(3))['return']['refundAmount'], 6)
+        self.ok('POST', '/api/returns', invoiceId=bill['id'])
+        self.assertEqual((self.stock(med), self.ok('GET', '/api/invoices')[0]['status']), (2, 'Returned'))
+
+    def test_sale_by_amount(self):
+        sugar = self.product('Sugar', price=45, unit='Kilogram')
+        bill = self.sale(sugar, 20, 'amount')
+        self.assertEqual(bill['total'], 20)
+        self.assertAlmostEqual(self.stock(sugar), 10 - 20 / 45, places=5)
+        self.refused(400, 'POST', '/api/pos/sale', items=[{'productId': self.product(), 'quantity': 20, 'mode': 'amount'}])
+        self.refused(400, 'POST', '/api/pos/sale', items=[{'productId': sugar, 'quantity': 2, 'mode': 'loose'}])
+        self.assertEqual(self.ok('POST', '/api/returns', invoiceId=bill['id'])['return']['refundAmount'], 20)
+        self.assertEqual(self.stock(sugar), 10)
+
+    def test_offer_and_mrp(self):
+        soap = self.product('Soap', price=10, mrp=12, offerBuy=2, offerFree=1)
+        self.assertEqual([self.sell(soap, n)['total'] for n in (2, 3, 5)], [20, 20, 40])
+        self.refused(400, 'POST', '/api/products', name='X', price=13, mrp=12)
+        self.refused(400, 'POST', '/api/products', name='X', price=13, offerBuy=2)
+
+    def test_gst_is_inside_the_price(self):
+        self.refused(400, 'POST', '/api/settings', gstMode='item', gstNumber='123')
+        self.gst()
+        soap = self.product('Soap', price=118, gstRate=18, hsn='3401')
+        milk = self.product('Milk', price=50, gstRate=0)
+        bill = self.ok('POST', '/api/pos/sale', taxPercent=5, discountPercent=10, items=[
+            {'productId': soap, 'quantity': 3}, {'productId': milk, 'quantity': 1}])
+        self.assertEqual((bill['total'], bill['taxAmount']), (363.6, 48.6))
+        self.assertEqual(sum(i['taxable'] + i['gstAmount'] for i in bill['items']), 363.6)
+        report = self.ok('GET', '/api/reports/gst')
+        self.assertEqual([(x['rate'], x['taxable'], x['cgst'], x['sgst']) for x in report['rates']], [(0, 45, 0, 0), (18, 270, 24.3, 24.3)])
+        self.ok('POST', '/api/returns', invoiceId=bill['id'], items=[{'invoiceItemId': bill['items'][0]['id'], 'quantity': 1}])
+        report = self.ok('GET', '/api/reports/gst')
+        self.assertEqual((report['rates'][1]['taxable'], report['rates'][1]['tax']), (180, 32.4))
+        self.assertEqual({b['type'] for b in report['bills']}, {'Bill', 'Return'})
+        self.refused(400, 'GET', '/api/reports/gst?month=2026-13')
+
+    def test_purchase_updates_stock_cost_and_dues(self):
+        med, agency = self.product('Dolo', stock=0, price=30), self.supplier()
+        item = {'productId': med, 'quantity': 10, 'free': 2, 'cost': 20, 'gstRate': 5, 'price': 32, 'mrp': 35,
+                'batchNo': 'P1', 'expiryDate': '2099-01'}
+        self.purchase(agency, item, discount=20, paid=50, method='Cash')
+        product = self.ok('GET', '/api/products')[0]
+        self.assertEqual((product['stock'], product['cost'], product['price'], product['mrp']), (12, 15.75, 32, 35))
+        self.refused(400, 'POST', '/api/purchases', supplierId=agency, billNo='B1', items=[item])
+        self.assertEqual(self.stock(med), 12)
+        self.assertEqual(self.ok('GET', '/api/supplier-dues')[0]['due'], 139)
+        url = f'/api/supplier-dues/{agency}/payments'
+        self.refused(400, 'POST', url, amount=140)
+        self.ok('POST', url, amount=39, method='UPI')
+        self.ok('POST', f'/api/supplier-dues/{agency}/opening', amount=1000)
+        ledger = self.ok('GET', f'/api/supplier-dues/{agency}')
+        self.assertEqual((ledger['supplier']['due'], ledger['entries'][-1]['balance']), (1100, 1100))
+        self.ok('DELETE', f'/api/suppliers/{agency}')  # hidden, its bills stay
+        self.assertEqual(len(self.ok('GET', '/api/purchases')), 1)
+
+        bill = self.ok('GET', '/api/purchases')[0]['id']
+        self.sell(med, 1)
+        self.refused(400, 'DELETE', f'/api/purchases/{bill}')
+        self.ok('POST', '/api/returns', invoiceId=self.ok('GET', '/api/invoices')[0]['id'])
+        self.ok('DELETE', f'/api/purchases/{bill}')
+        self.assertEqual((self.stock(med), self.ok('GET', '/api/purchases')), (0, []))
+
+    def test_order_list(self):
+        med, agency = self.product('Dolo', stock=0, minStock=10), self.supplier()
+        self.product('Plenty', stock=50)
+        self.purchase(agency, {'productId': med, 'quantity': 4, 'cost': 20})
+        row, = self.ok('GET', '/api/order-list')
+        self.assertEqual((row['name'], row['stock'], row['suggested'], row['supplierId']), ('Dolo', 4, 16, agency))
+
+    def test_day_close(self):
+        rice, ram, agency = self.product(stock=20), self.customer(), self.supplier()
+        self.sell(rice, 3)
+        self.sell(rice, 1, paymentMethod='UPI')
+        self.sell(rice, 2, customerId=ram, paymentMethod='Udhaar', initialPayment=50)
+        self.ok('POST', '/api/old-dues', customerId=ram, amount=80, date='2026-01-01')
+        self.ok('POST', f'/api/khata/{ram}/payments', amount=80)
+        self.ok('POST', '/api/returns', invoiceId=self.ok('GET', '/api/invoices')[3]['id'])  # 300 cash back
+        self.purchase(agency, {'productId': rice, 'quantity': 1, 'cost': 60}, paid=60)
+        self.ok('POST', '/api/expenses', category='Tea', amount=20, paymentMethod='Cash')
+        day = self.ok('GET', '/api/daybook')
+        self.assertEqual((day['bills'], day['sales'], day['received'], day['refunds'], day['oldDues'], day['udhaar']),
+                         (3, 600, {'Cash': 130, 'UPI': 100}, 300, 80, 150))
+        self.assertEqual(day['cashChange'], 50)
+        self.refused(400, 'POST', '/api/daybook', openingCash=500)
+        self.refused(400, 'POST', '/api/daybook', day='2999-01-01', countedCash=5)
+        self.ok('POST', '/api/daybook', openingCash=500, countedCash=540, withdrawn=400)
+        row, = self.ok('GET', '/api/daybook/history')
+        self.assertEqual((row['expectedCash'], row['countedCash']), (550, 540))
+
+    def test_register_and_refill(self):
+        self.settings(shopType='medical')
+        med, ram = self.product('Alprax', scheduleH1=True), self.customer()
+        self.refused(400, 'POST', '/api/pos/sale', customerId=ram, items=[{'productId': med, 'quantity': 1}])
+        rx = {'customerId': ram, 'doctorName': 'Dr. Rao'}
+        self.sell(med, 1, refillDays=2, **rx)
+        self.refused(400, 'POST', '/api/pos/sale', doctorName='A', patientName='B', refillDays=2, items=[{'productId': med, 'quantity': 1}])
+        row, = self.ok('GET', '/api/reports/prescriptions')
+        self.assertEqual((row['patient'], row['doctor'], row['h1']), ('Ram', 'Dr. Rao', 1))
+        self.assertEqual([r['medicines'] for r in self.ok('GET', '/api/refills')], ['Alprax'])
+        self.sell(self.product('Soap'), 1, customerId=ram)
+        self.assertEqual(len(self.ok('GET', '/api/refills')), 1)
+        self.sell(med, 1, refillDays=30, **rx)
+        self.assertEqual(self.ok('GET', '/api/refills'), [])
+
+    def upload(self, name, content, **form):
+        return self.api.post('/api/products/import', data={'file': (io.BytesIO(content), name), **form})
+
+    def test_import(self):
+        self.product('Rice')
+        rows = [['Product Name', 'Rate', 'M.R.P.', 'Qty', 'Expiry', 'Batch No.', 'Barcode', 'Pack Size'],
+                ['Dolo', 28, 30, 5, datetime(2099, 3, 1), 'B1', 8901234567890.0, 15],
+                ['Zinc', '₹1,000', None, 2, '02/2098', None, None, None],
+                ['rice', 5, None, None, None, None, None, None],
+                ['Bad', 'abc', None, None, None, None, None, None],
+                ['Costly', 50, 40, None, None, None, None, None]]
+        book = Workbook()
+        for row in rows:
+            book.active.append(row)
+        buffer = io.BytesIO()
+        book.save(buffer)
+        preview = self.upload('p.xlsx', buffer.getvalue(), preview='1').json
+        self.assertEqual((preview['added'], [p['row'] for p in preview['problems']]), (2, [4, 5, 6]))
+        self.assertEqual(len(self.ok('GET', '/api/products')), 1)
+        self.assertEqual(self.upload('p.xlsx', buffer.getvalue()).json['added'], 2)
+        dolo, _, zinc = self.ok('GET', '/api/products')
+        self.assertEqual((dolo['barcode'], dolo['nearestExpiry'], dolo['packSize'], zinc['price']),
+                         ('8901234567890', '2099-03-31', 15, 1000))
+        self.assertEqual(self.upload('p.csv', 'Name,Price\nचाय,10\n'.encode()).json['added'], 1)
+        self.assertIn('ITM0001', [p['sku'] for p in self.ok('GET', '/api/products')])
+        for name, content in (('p.xlsx', b'junk'), ('p.csv', b'a,b\n1,2'), ('p.pdf', b'x'), ('p.csv', b'')):
+            self.assertEqual(self.upload(name, content).status_code, 400, name)
+
+    def test_roles(self):
+        cashier, manager = self.login_as('cashier'), self.login_as('manager')
+        for url in ('/api/purchases', '/api/supplier-dues', '/api/daybook', '/api/reports/gst', '/api/order-list'):
+            self.refused(403, 'GET', url, client=cashier)
+        self.refused(403, 'PUT', '/api/network', client=manager, enabled=True)
+        self.assertTrue(self.ok('PUT', '/api/network', enabled=True)['enabled'])
+
+
 class BackupTest(AppTest):
     """Needs a throwaway Postgres: PBS_TEST_POSTGRES=postgresql://user:password@localhost/db"""
 
@@ -498,7 +681,8 @@ class MigrationTest(unittest.TestCase):
                                   ('InvoiceItems', 'cost'), ('Invoices', 'stockDeducted'), ('Settings', 'shopType'),
                                   ('Products', 'genericName'), ('InvoiceItems', 'returnedQty'), ('Invoices', 'kind'),
                                   ('InvoiceItems', 'batchId'), ('Invoices', 'returnedAmount'), ('Returns', 'totalAmount'),
-                                  ('ReturnItems', 'invoiceItemId')):
+                                  ('ReturnItems', 'invoiceItemId'), ('Settings', 'gstMode'), ('Products', 'packSize'),
+                                  ('InvoiceItems', 'rx'), ('InvoiceItems', 'packSize'), ('Invoices', 'taxInclusive')):
                 db.execute(f'ALTER TABLE {table} DROP COLUMN {column}')
             db.execute('DROP TABLE ProductBatches')
             db.execute("UPDATE Users SET password = 'admin123'")  # very old versions stored plain text

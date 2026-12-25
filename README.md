@@ -70,7 +70,7 @@ The system will automatically:
 
 ### Login and network access
 - First login: username `admin`, password `admin123`. You must set a new password before you can continue.
-- The app opens only on the computer it runs on. To use it from other devices on your network, start it with `PBS_HOST=0.0.0.0`. Traffic is not encrypted, so do this only on a network you trust.
+- The app opens only on the computer it runs on. To use it on phones in the shop, an admin turns on Settings → Other → **Use on phones in the shop** and starts the app again; the address to open is shown there (`PBS_HOST=0.0.0.0` does the same). Windows may ask to allow it through the firewall. Scanning a barcode with the phone's camera does not work this way, because browsers allow the camera only on secure pages. Traffic is not encrypted, so do this only on a network you trust.
 - Roles: admin (everything), manager (everything except adding users and resetting data), accountant (like manager, but cannot delete), cashier (sales and payments), warehouse (view stock and add products).
 - Back up the `data/` folder. `PBS_DATA_DIR` moves it elsewhere.
 - Run the tests with `python -m unittest discover tests`.
@@ -213,6 +213,37 @@ The system will automatically:
 - The value first reduces the customer's udhaar. Only money already paid beyond that is refunded
 - Untick **Back to stock** for damaged or expired goods
 
+### Purchases (🧺)
+- **+ Supplier Bill**: enter the bill of a supplier with quantity, free goods, rate, GST, batch and expiry. Stock is added, and cost, selling price and MRP are updated
+- **Supplier Dues**: what you owe each supplier, the ledger, and payments. Old dues from before the app can be added
+- **Order List**: products at or below their minimum stock, by the supplier they last came from, ready to send on WhatsApp
+- A wrong bill can be deleted as long as its goods are not sold
+
+### Day Close (🔒)
+- Shows the day's sales, money received by method, new udhaar, old udhaar received and refunds
+- Cash that should be in the drawer = cash at the start + cash received − refunds − cash expenses − cash paid to suppliers. Count the cash and the difference is shown and saved
+- What stays in the drawer becomes the next day's start
+
+### Selling loose, offers and MRP
+Open **MRP, loose sale, offer and GST** on a product:
+- **Pieces in one pack**: a strip of 15 can then be sold by tablet. In the cart choose Strip or Tablet
+- Products in Kilogram or Liter can be sold by grams/ml or by amount, for example ₹20 of sugar
+- **Offer** 2 + 1 gives every third piece free. **MRP** is printed on the bill with what the customer saved
+
+### Item-wise GST
+Settings → Business Settings → **GST on bills**. It needs your GST number and is off by default.
+- Prices then include GST, and the bill is a tax invoice with CGST and SGST for each rate
+- Reports → GST shows the month by rate and HSN code, less returns, and gives CSV files for your CA
+- Only sales inside your own state (CGST + SGST) are covered, not IGST. Check the figures with your CA before filing
+
+### Printing and WhatsApp
+- Settings → **Bill printer**: A4, or a thermal printer of 80 or 58 mm
+- **WhatsApp** on a bill opens a message with the items and total. You press send yourself
+- Products → **Barcode Labels** prints labels for a label printer or an A4 sheet
+
+### Import products
+Products → **Import Excel** takes .xlsx or .csv. It first shows how many products are ready and which rows have a problem. Products already in the list are skipped.
+
 ### Payments (💳)
 **Features:**
 - Record all payments received
@@ -266,6 +297,9 @@ Choose it in Settings → Business Settings. A medical store also gets:
 - The batch that expires first is sold first. Expired stock cannot be sold
 - A list of stock that is expired or expires in 90 days, on the Dashboard and Stock pages
 - Doctor and patient name for prescription medicine, and drug licence number, batch and expiry on the bill
+- Other brands with the same salt when a medicine is out of stock (tap it in POS)
+- Reports → Prescription Register, for Schedule H1 or all prescription medicine, to print
+- Refill reminders: enter in POS how many days the medicine lasts, and the Dashboard shows whom to message
 
 General items work in a medical store too. Switching back only hides these fields; nothing is deleted.
 

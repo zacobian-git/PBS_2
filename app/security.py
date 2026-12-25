@@ -36,7 +36,7 @@ PASSWORD_CHANGE_PATHS = {'/api/me', '/api/account/password'}
 ALL_PAGES = [
     'dashboard', 'pos', 'products', 'inventory', 'suppliers', 'invoices', 'payments',
     'vendors', 'expenses', 'staff', 'attendance', 'customers', 'create', 'reports', 'settings',
-    'khata', 'returns',
+    'khata', 'returns', 'purchases', 'daybook',
 ]
 ROLE_PAGES = {
     'admin': ALL_PAGES,
@@ -72,7 +72,7 @@ def is_allowed(role, method, path):
     if role == 'admin':
         return True
     if role in ('manager', 'accountant'):
-        if resource in ('reset-database', 'backup'):
+        if resource in ('reset-database', 'backup', 'network'):
             return False
         if resource == 'users' and method != 'GET':
             return False

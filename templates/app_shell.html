@@ -39,6 +39,8 @@
   {% include 'pages/suppliers.html' %}
   {% include 'pages/invoices.html' %}
   {% include 'pages/khata.html' %}
+  {% include 'pages/purchases.html' %}
+  {% include 'pages/daybook.html' %}
   {% include 'pages/returns.html' %}
   {% include 'pages/payments.html' %}
   {% include 'pages/vendors.html' %}
@@ -64,5 +66,7 @@ window.APP_CONFIG = {
 </script>
 <script src="{{ url_for('static', filename='js/pbs.js') }}"></script>
 <script src="{{ url_for('static', filename='js/store.js') }}"></script>
+<script src="{{ url_for('static', filename='js/retail.js') }}"></script>
+<script src="{{ url_for('static', filename='js/books.js') }}"></script>
 </body>
 </html>

@@ -1,0 +1,44 @@
+<!-- Day Close -->
+  <div class="page" id="daybook">
+    <div class="page-header">
+      <h1 class="page-title">Day Close</h1>
+      <input type="date" id="daybookDate" class="search-box" onchange="loadDaybook()">
+    </div>
+    <div class="stats-row" id="daybookStats"></div>
+    <div class="grid-2" style="align-items: start;">
+      <div class="card">
+        <div class="card-title">Money received</div>
+        <div id="daybookReceived"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Cash in the drawer</div>
+        <div class="form-group">
+          <label>Cash at the start of the day</label>
+          <input type="number" id="daybookOpening" min="0" step="0.01" oninput="updateDrawer()">
+        </div>
+        <div id="daybookExpected"></div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Counted now *</label>
+            <input type="number" id="daybookCounted" min="0" step="0.01" oninput="updateDrawer()">
+          </div>
+          <div class="form-group">
+            <label>Taken out (home or bank)</label>
+            <input type="number" id="daybookWithdrawn" min="0" step="0.01" value="0">
+          </div>
+        </div>
+        <div id="daybookDifference" class="info-strip"></div>
+        <div class="form-group">
+          <label>Note</label>
+          <input type="text" id="daybookNotes" placeholder="Optional">
+        </div>
+        <button class="btn-primary" onclick="saveDayClose()">Close the Day</button>
+      </div>
+    </div>
+    <div class="table-wrap" style="margin-top: 20px;">
+      <table class="table">
+        <thead><tr><th>Day</th><th>Start</th><th>Should be</th><th>Counted</th><th>Difference</th><th>Taken out</th><th>Closed by</th></tr></thead>
+        <tbody id="daybookHistory"></tbody>
+      </table>
+    </div>
+  </div>

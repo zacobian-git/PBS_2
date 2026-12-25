@@ -47,6 +47,26 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .return-qty { width: 80px; padding: 6px; border: 1px solid #ddd; border-radius: 6px; }
 .return-restock { width: 18px; height: 18px; }
 
+/* ---------- Retail ---------- */
+body[data-gst="item"] .simple-tax { display: none !important; }
+.more-box { border: 1px solid #e5e9e6; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+.more-box summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #2d8c74; }
+.more-box[open] summary { margin-bottom: 12px; }
+.pair { display: flex; align-items: center; gap: 8px; }
+.cart-qty { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.cart-qty input { width: 64px; }
+.cart-qty input, .cart-qty select { padding: 4px 6px; border: 1px solid #ddd; border-radius: 6px; font-size: 12px; }
+.purchase-head { grid-template-columns: repeat(3, 1fr); }
+.purchase-table input { width: 78px; padding: 6px; border: 1px solid #ddd; border-radius: 6px; }
+.purchase-table input[type="month"] { width: 140px; }
+.purchase-table th, .purchase-table td { padding: 8px 6px; min-width: 0 !important; }
+.report-tools { margin-bottom: 16px; flex-wrap: wrap; }
+.sum-line { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f0f0f0; font-size: 14px; }
+.sum-line.total { font-weight: 700; border-bottom: none; }
+.order-group { background: white; border: 1px solid #e0e0e0; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+.order-group h3 { font-size: 15px; }
+.order-group input { width: 80px; padding: 6px; border: 1px solid #ddd; border-radius: 6px; }
+
 /* ---------- Online backup ---------- */
 .backup-card { margin-bottom: 30px; padding: 20px; border-radius: 8px; border: 1px solid #cfe9e1; background: #fbfefd; }
 .backup-card h4 { font-size: 15px; margin-bottom: 12px; color: #2c3e3a; }
@@ -103,7 +123,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 #successMsg.show, #errorMsg.show { animation: toastIn 0.25s ease-out; }
 
 @media (max-width: 768px) {
-  .shop-types, .khata-pay { grid-template-columns: 1fr; }
+  .shop-types, .khata-pay, .purchase-head { grid-template-columns: 1fr; }
+  .page-header .row-actions { width: 100%; flex-wrap: wrap; }
   .form-row.reveal.open { display: block; }
 }
 

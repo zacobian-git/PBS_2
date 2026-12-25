@@ -132,6 +132,40 @@ def migrate_database(conn):
             UPDATE Returns SET totalAmount = (SELECT total FROM Invoices WHERE id = invoiceId)
             WHERE status = 'Approved'
         """)
+    # Retail features: GST per item, MRP, offers, and packs sold loose (tablets of a strip)
+    for table, column, definition in (
+        ('Settings', 'gstMode', "TEXT DEFAULT 'off'"),  # 'item' = price includes the item's own GST
+        ('Settings', 'printSize', "TEXT DEFAULT 'A4'"),
+        ('Settings', 'lanAccess', "INTEGER DEFAULT 0"),
+        ('Products', 'mrp', "REAL DEFAULT 0"),
+        ('Products', 'hsn', "TEXT"),
+        ('Products', 'gstRate', "REAL DEFAULT 0"),
+        ('Products', 'packSize', "INTEGER DEFAULT 1"),
+        ('Products', 'looseUnit', "TEXT"),
+        ('Products', 'offerBuy', "INTEGER DEFAULT 0"),
+        ('Products', 'offerFree', "INTEGER DEFAULT 0"),
+        ('Products', 'scheduleH1', "INTEGER DEFAULT 0"),
+        ('Customers', 'gstin', "TEXT"),
+        ('Suppliers', 'gstin', "TEXT"),
+        ('Invoices', 'taxInclusive', "INTEGER DEFAULT 0"),
+        ('Invoices', 'refillDate', "TEXT"),
+        ('Invoices', 'refillDone', "INTEGER DEFAULT 0"),
+        ('InvoiceItems', 'packSize', "INTEGER DEFAULT 1"),
+        ('InvoiceItems', 'looseUnit', "TEXT"),  # set when the item was sold loose
+        ('InvoiceItems', 'listPrice', "REAL"),  # price before an offer
+        ('InvoiceItems', 'offer', "TEXT"),
+        ('InvoiceItems', 'mrp', "REAL DEFAULT 0"),
+        ('InvoiceItems', 'hsn', "TEXT"),
+        ('InvoiceItems', 'gstRate', "REAL DEFAULT 0"),
+        ('InvoiceItems', 'taxable', "REAL"),
+        ('InvoiceItems', 'gstAmount', "REAL"),
+    ):
+        add_column_if_missing(table, column, definition)
+    if add_column_if_missing('InvoiceItems', 'rx', "INTEGER DEFAULT 0"):  # 1 = prescription, 2 = Schedule H1
+        cursor.execute("""
+            UPDATE InvoiceItems SET rx = 1
+            WHERE productId IN (SELECT id FROM Products WHERE prescriptionRequired = 1)
+        """)
     conn.commit()
 
 def reset_database():
@@ -592,7 +626,69 @@ def init_database():
         )
     ''')
 
+    # Supplier bills. kind 'opening' is what was owed before this app.
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS Purchases (
+            id TEXT PRIMARY KEY,
+            supplierId TEXT NOT NULL,
+            billNo TEXT NOT NULL,
+            billDate TEXT NOT NULL,
+            subtotal REAL DEFAULT 0,
+            discount REAL DEFAULT 0,
+            gstAmount REAL DEFAULT 0,
+            total REAL NOT NULL,
+            kind TEXT DEFAULT 'purchase',
+            notes TEXT,
+            createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (supplierId, billNo),
+            FOREIGN KEY (supplierId) REFERENCES Suppliers(id)
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS PurchaseItems (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            purchaseId TEXT NOT NULL,
+            productId TEXT NOT NULL,
+            quantity REAL NOT NULL,
+            free REAL DEFAULT 0,
+            rate REAL NOT NULL,
+            gstRate REAL DEFAULT 0,
+            taxable REAL DEFAULT 0,
+            gstAmount REAL DEFAULT 0,
+            batchId TEXT,
+            FOREIGN KEY (purchaseId) REFERENCES Purchases(id),
+            FOREIGN KEY (productId) REFERENCES Products(id)
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS SupplierPayments (
+            id TEXT PRIMARY KEY,
+            supplierId TEXT NOT NULL,
+            purchaseId TEXT,
+            amount REAL NOT NULL,
+            method TEXT,
+            reference TEXT,
+            createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (supplierId) REFERENCES Suppliers(id)
+        )
+    ''')
+    # Cash counted at the end of a day
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS DayCloses (
+            day TEXT PRIMARY KEY,
+            openingCash REAL NOT NULL,
+            expectedCash REAL NOT NULL,
+            countedCash REAL NOT NULL,
+            withdrawn REAL DEFAULT 0,
+            notes TEXT,
+            closedBy TEXT,
+            createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
     # Create indices for better query performance
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_purchase_items_product ON PurchaseItems(productId)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_batches_product ON ProductBatches(productId)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_attendance_date ON Attendance(date)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_attendance_staff ON Attendance(staffId)')

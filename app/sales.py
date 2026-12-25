@@ -8,7 +8,7 @@ its stock change are saved together or not at all.
 import calendar
 import uuid
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 try:
@@ -20,6 +20,7 @@ except ImportError:
 
 CENT = Decimal('0.01')
 MAX_NUMBER = Decimal('1000000000')
+MEASURED_UNITS = ('Kilogram', 'Liter')
 CREDIT = 'Udhaar'  # POS payment method for a sale on credit
 UNPAID_STATUSES = ('Draft', 'Sent', 'Pending')
 
@@ -71,7 +72,30 @@ def quantity_of(value):
     return result
 
 
+def share(total, weights):
+    """Split an amount by weight into parts that add up to it exactly."""
+    parts, done, given = [], Decimal(0), Decimal(0)
+    whole = sum(weights)
+    for weight in weights:
+        done += weight
+        part = money(total * done / whole) - given if whole else Decimal('0.00')
+        parts.append(part)
+        given += part
+    return parts
+
+
 # ==================== STOCK ====================
+
+# Stock is counted in whole packs. A tablet from a strip of 15 is 1/15 of a strip, which
+# has no exact decimal, so stock is always moved back to the nearest whole tablet.
+FINE = Decimal('0.000001')
+TOLERANCE = Decimal('0.0001')
+
+
+def _tidy(quantity, pack_size):
+    if pack_size and pack_size > 1:
+        quantity = (quantity * pack_size).quantize(Decimal('0.001')) / pack_size
+    return quantity.quantize(FINE)
 
 def parse_expiry(value):
     """'2027-03' means the end of March 2027, as printed on medicine strips."""
@@ -107,8 +131,11 @@ def add_to_batch(cursor, product_id, batch_no, expiry, quantity):
 
 
 def _add_batch_quantity(cursor, batch_id, delta):
-    cursor.execute('UPDATE ProductBatches SET quantity = ROUND(quantity + ?, 3) WHERE id = ?',
-                   (float(delta), batch_id))
+    row = cursor.execute('''
+        SELECT b.quantity, p.packSize FROM ProductBatches b JOIN Products p ON b.productId = p.id WHERE b.id = ?
+    ''', (batch_id,)).fetchone()
+    quantity = _tidy(Decimal(str(row['quantity'])) + delta, row['packSize'])
+    cursor.execute('UPDATE ProductBatches SET quantity = ? WHERE id = ?', (float(quantity), batch_id))
 
 
 def _get_product(cursor, product_id):
@@ -121,7 +148,7 @@ def _get_product(cursor, product_id):
 def _set_stock(cursor, product, delta):
     stock = Decimal(str(product['stock'] or 0)) + delta
     cursor.execute('UPDATE Products SET stock = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?',
-                   (float(round(stock, 3)), product['id']))
+                   (float(_tidy(stock, product['packSize'])), product['id']))
 
 
 def put_stock(cursor, product_id, quantity, batch_id=None):
@@ -162,15 +189,15 @@ def take_stock(cursor, product_id, quantity, for_sale=False, batch_id=None):
         sources = [(None, loose)] + [(b, b['quantity']) for b in batches]
         available = stock
 
-    if quantity > available:
+    if quantity > available + TOLERANCE:
         note = f' ({expired.normalize():f} expired)' if expired else ''
         raise BusinessError(f"Not enough stock for {product['name']}: "
-                            f"{max(available, Decimal(0)).normalize():f} available{note}")
+                            f"{round(max(available, Decimal(0)), 3).normalize():f} available{note}")
 
     taken, left = [], quantity
     for batch, amount in sources:
         amount = min(amount, left)
-        if amount > 0:
+        if amount > TOLERANCE:
             taken.append((batch, amount))
             left -= amount
             if batch:
@@ -232,7 +259,7 @@ def _editable_movement(cursor, movement_id):
     if not row:
         raise BusinessError('Stock movement not found', 404)
     if row['source'] != 'manual':
-        raise BusinessError('This movement belongs to an invoice and cannot be changed here')
+        raise BusinessError('This movement belongs to a bill and cannot be changed here')
     return row
 
 
@@ -274,6 +301,41 @@ def next_invoice_no(cursor):
     return f'{prefix}-{n:05d}'
 
 
+def _quantity_and_price(product, item):
+    """
+    How much was sold, in whole packs, and the price of one pack.
+
+    mode 'loose': quantity counts single tablets or pieces of a pack.
+    mode 'amount': quantity is money, for example 20 rupees of sugar.
+    """
+    price, mode = Decimal(str(product['price'])), item.get('mode') or 'pack'
+    result = {'price': price, 'looseUnit': None, 'offer': None}
+    if mode == 'loose':
+        if (product['packSize'] or 1) <= 1:
+            raise BusinessError(f"{product['name']} is not sold loose")
+        pieces = quantity_of(item.get('quantity'))
+        return {**result, 'quantity': (pieces / product['packSize']).quantize(FINE),
+                'looseUnit': product['looseUnit'] or 'Piece'}
+    if mode == 'amount':
+        if product['unit'] not in MEASURED_UNITS or price <= 0:
+            raise BusinessError(f"{product['name']} cannot be sold by amount")
+        quantity = (money(positive(item.get('quantity'), 'Amount')) / price).quantize(FINE)
+        if quantity < Decimal('0.001'):
+            raise BusinessError('Amount is too small')
+        return {**result, 'quantity': quantity}
+    if mode != 'pack':
+        raise BusinessError('Unknown quantity type')
+
+    quantity = quantity_of(item.get('quantity'))
+    buy, free = product['offerBuy'] or 0, product['offerFree'] or 0
+    if buy and free and quantity == int(quantity):
+        free_items = int(quantity) // (buy + free) * free
+        if free_items:
+            result['price'] = (price * (quantity - free_items) / quantity).quantize(FINE)
+            result['offer'] = f'{buy} + {free} free'
+    return {**result, 'quantity': quantity}
+
+
 def _read_items(cursor, items):
     """Check the requested items against the product list. Prices come from the database."""
     if not isinstance(items, list) or not items:
@@ -290,10 +352,15 @@ def _read_items(cursor, items):
         lines.append({
             'productId': product['id'],
             'description': product['name'],
-            'quantity': quantity_of(item.get('quantity')),
-            'price': Decimal(str(product['price'])),
             'cost': product['cost'] or 0,
-            'prescription': product['prescriptionRequired'],
+            'packSize': product['packSize'] or 1,
+            'listPrice': Decimal(str(product['price'])),
+            'mrp': product['mrp'] or 0,
+            'hsn': product['hsn'],
+            'gstRate': Decimal(str(product['gstRate'] or 0)),
+            'rx': 2 if product['scheduleH1'] else 1 if product['prescriptionRequired'] else 0,
+            'medicine': bool(product['genericName'] or product['scheduleH1'] or product['prescriptionRequired']),
+            **_quantity_and_price(product, item),
         })
     return lines
 
@@ -308,7 +375,11 @@ def create_sale(cursor, data, pos=False):
     else:
         percent = number(data.get('discountPercent') or 0, 'Discount %', maximum=Decimal(100))
         discount = money(subtotal * percent / 100)
-    tax_rate = number(data.get('taxPercent', data.get('taxRate')) or 0, 'Tax %', maximum=Decimal(100))
+    settings = cursor.execute('SELECT * FROM Settings WHERE id = 1').fetchone()
+    gst_mode = settings['gstMode'] == 'item'  # prices already include each item's GST
+    tax_rate = Decimal(0)
+    if not gst_mode:
+        tax_rate = number(data.get('taxPercent', data.get('taxRate')) or 0, 'Tax %', maximum=Decimal(100))
     tax = money((subtotal - discount) * tax_rate / 100)
     total = subtotal - discount + tax
 
@@ -327,10 +398,15 @@ def create_sale(cursor, data, pos=False):
     if on_credit and not customer_id:
         raise BusinessError('Select a customer to sell on udhaar')
 
-    settings = cursor.execute('SELECT * FROM Settings WHERE id = 1').fetchone()
+    refill_date = None
+    if data.get('refillDays'):
+        if not customer_id:
+            raise BusinessError('Select a customer to set a refill reminder')
+        refill_date = (date.today() + timedelta(days=int(number(data['refillDays'], 'Refill days', 1, 365)))).isoformat()
+
     doctor = (data.get('doctorName') or '').strip() or None
     patient = (data.get('patientName') or '').strip() or None
-    if settings['shopType'] == 'medical' and any(line['prescription'] for line in lines):
+    if settings['shopType'] == 'medical' and any(line['rx'] for line in lines):
         if not doctor or not (patient or customer_id):
             raise BusinessError('Prescription medicine: enter the doctor and patient name')
 
@@ -348,24 +424,42 @@ def create_sale(cursor, data, pos=False):
     cursor.execute('''
         INSERT INTO Invoices
         (id, invoiceNo, customerId, locationId, invoiceDate, dueDate, status, notes,
-         subtotal, discount, taxRate, taxAmount, total, loyaltyPointsEarned, doctorName, patientName, stockDeducted)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+         subtotal, discount, taxRate, taxAmount, total, loyaltyPointsEarned, doctorName, patientName,
+         taxInclusive, refillDate, stockDeducted)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
     ''', (invoice_id, invoice_no, customer_id, data.get('locationId'),
           data.get('invoiceDate') or datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S'),
           data.get('dueDate'), status, data.get('notes'),
-          float(subtotal), float(discount), float(tax_rate), float(tax), float(total), points, doctor, patient))
+          float(subtotal), float(discount), float(tax_rate), float(tax), float(total), points, doctor, patient,
+          int(gst_mode), refill_date))
 
-    for line in lines:
-        # One row per batch, so the bill shows each batch and a return goes back to it
-        for batch, quantity in take_stock(cursor, line['productId'], line['quantity'], for_sale=True):
-            batch = batch or {'id': None, 'batchNo': None, 'expiryDate': None}
-            cursor.execute('''
-                INSERT INTO InvoiceItems (invoiceId, productId, description, quantity, price, cost,
-                                          batchId, batchNo, expiryDate)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (invoice_id, line['productId'], line['description'], float(quantity), float(line['price']),
-                  line['cost'], batch['id'], batch['batchNo'], batch['expiryDate']))
-            log_movement(cursor, line['productId'], 'out', quantity, 'Sale', invoice_no, 'sale', batch['id'])
+    # One row per batch, so the bill shows each batch and a return goes back to it
+    rows = [(line, batch or {'id': None, 'batchNo': None, 'expiryDate': None}, quantity) for line in lines
+            for batch, quantity in take_stock(cursor, line['productId'], line['quantity'], for_sale=True)]
+    amounts = share(total, [line['price'] * quantity for line, _, quantity in rows]) if gst_mode else [None] * len(rows)
+    for (line, batch, quantity), amount in zip(rows, amounts):
+        gst = money(amount * line['gstRate'] / (100 + line['gstRate'])) if gst_mode else Decimal(0)
+        tax += gst
+        cursor.execute('''
+            INSERT INTO InvoiceItems (invoiceId, productId, description, quantity, price, cost,
+                                      batchId, batchNo, expiryDate, packSize, looseUnit, listPrice, offer, mrp,
+                                      hsn, gstRate, taxable, gstAmount, rx)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (invoice_id, line['productId'], line['description'], float(quantity), float(line['price']),
+              line['cost'], batch['id'], batch['batchNo'], batch['expiryDate'], line['packSize'], line['looseUnit'],
+              float(line['listPrice']), line['offer'], line['mrp'], line['hsn'],
+              float(line['gstRate']) if gst_mode else 0, float(amount - gst) if gst_mode else None,
+              float(gst) if gst_mode else None, line['rx']))
+        log_movement(cursor, line['productId'], 'out', quantity, 'Sale', invoice_no, 'sale', batch['id'])
+    if gst_mode:
+        cursor.execute('UPDATE Invoices SET taxAmount = ? WHERE id = ?', (float(tax), invoice_id))
+    # Buying a medicine again settles its earlier reminder. Soap on the same bill does not.
+    medicines = [line['productId'] for line in lines if line['medicine']]
+    if customer_id and medicines:
+        cursor.execute(f'''
+            UPDATE Invoices SET refillDone = 1 WHERE customerId = ? AND id != ? AND refillDate IS NOT NULL
+            AND id IN (SELECT invoiceId FROM InvoiceItems WHERE productId IN ({', '.join('?' * len(medicines))}))
+        ''', (customer_id, invoice_id, *medicines))
 
     if paid > 0:
         _insert_payment(cursor, invoice_id, paid, 'Cash' if on_credit else data.get('paymentMethod') or 'Cash',
@@ -571,9 +665,14 @@ def create_return(cursor, data, return_id=None):
         key = item.get('invoiceItemId')
         if key not in rows or key in returning:
             raise BusinessError('Item is not on this invoice')
-        quantity = quantity_of(item.get('quantity'))
+        quantity = positive(item.get('quantity'), 'Quantity')
+        if item.get('loose'):  # counted in single tablets
+            quantity /= rows[key]['packSize'] or 1
+        quantity = quantity.quantize(FINE)
+        if abs(quantity - left_of[key]) < Decimal('0.001'):
+            quantity = left_of[key]  # everything, without a rounding remainder
         if quantity > left_of[key]:
-            raise BusinessError(f"Only {left_of[key].normalize():f} of {rows[key]['description']} can be returned")
+            raise BusinessError(f"Only {round(left_of[key], 3).normalize():f} of {rows[key]['description']} can be returned")
         returning[key] = (quantity, bool(item.get('restock', True)))
 
     # Items are worth their price with the bill's discount and tax applied
@@ -610,8 +709,8 @@ def create_return(cursor, data, return_id=None):
             VALUES (?, ?, ?, ?, ?, ?)
         ''', (str(uuid.uuid4()), return_id, row['productId'], float(quantity), key, int(restock)))
         cursor.execute('''
-            UPDATE InvoiceItems SET returnedQty = ROUND(COALESCE(returnedQty, 0) + ?, 3),
-            restockedQty = ROUND(COALESCE(restockedQty, 0) + ?, 3) WHERE id = ?
+            UPDATE InvoiceItems SET returnedQty = ROUND(COALESCE(returnedQty, 0) + ?, 6),
+            restockedQty = ROUND(COALESCE(restockedQty, 0) + ?, 6) WHERE id = ?
         ''', (float(quantity), float(quantity if restock else 0), key))
         if restock:
             put_stock(cursor, row['productId'], quantity, row['batchId'])
@@ -657,10 +756,10 @@ def approve_return(cursor, return_id):
 # Table -> places that refer to it. Records in use are hidden, so old bills stay intact.
 REFERENCES = {
     'Products': [('InvoiceItems', 'productId'), ('POItems', 'productId'),
-                 ('ReturnItems', 'productId'), ('StockMovements', 'productId')],
+                 ('ReturnItems', 'productId'), ('StockMovements', 'productId'), ('PurchaseItems', 'productId')],
     'Customers': [('Invoices', 'customerId'), ('Subscriptions', 'customerId'),
                   ('LoyaltyRewards', 'customerId')],
-    'Suppliers': [('PurchaseOrders', 'supplierId')],
+    'Suppliers': [('PurchaseOrders', 'supplierId'), ('Purchases', 'supplierId')],
     'Vendors': [('Expenses', 'vendorId')],
 }
 
