@@ -1,6 +1,7 @@
 # PyInstaller: pyinstaller installer/app.spec
 import os
 
+import psycopg  # noqa: F401  psycopg_binary can only be imported after it
 from PyInstaller.utils.hooks import collect_all
 
 root = os.path.dirname(SPECPATH)
