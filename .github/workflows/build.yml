@@ -1,11 +1,10 @@
 # Every push: run the tests, build the Windows installer and try it out.
-# A tag like v1.1.0: also publish it as a release, which installed apps offer as an update.
+# On main, a version that is not released yet is then published, and installed apps offer it as an update.
 name: Build
 
 on:
   push:
     branches: ['**']
-    tags: ['v*']
 
 permissions:
   contents: read
@@ -26,6 +25,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install -r requirements.txt
+      - name: CHANGELOG.md must describe this version
+        run: python installer/release_notes.py
       - run: python -m unittest discover tests
         env:
           PBS_TEST_POSTGRES: postgresql://postgres:test@localhost:5432/postgres
@@ -38,9 +39,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: The tag must match the version of the app
-        if: github.ref_type == 'tag'
-        run: python installer/release_notes.py $env:GITHUB_REF_NAME
       - run: pip install -r requirements.txt pyinstaller==6.22.3
       - run: python -m unittest discover tests
       - name: Inno Setup
@@ -73,7 +71,7 @@ jobs:
           path: dist/PrakashSetup.exe
 
   release:
-    if: github.ref_type == 'tag'
+    if: github.ref == 'refs/heads/main'
     needs: [test, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -83,7 +81,15 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: installer
-      - run: python3 installer/release_notes.py "$GITHUB_REF_NAME" > notes.md
-      - run: gh release create "$GITHUB_REF_NAME" PrakashSetup.exe --verify-tag --title "Version ${GITHUB_REF_NAME#v}" --notes-file notes.md
+      - name: Publish, unless this version is already released
+        run: |
+          version=$(python3 -c "import runpy; print(runpy.run_path('app/version.py')['VERSION'])")
+          released=$(gh release list --limit 200 --json tagName --jq '.[].tagName')
+          if grep -qxF "v$version" <<< "$released"; then
+            echo "Version $version is already released. Change app/version.py to release a new one."
+            exit 0
+          fi
+          python3 installer/release_notes.py > notes.md
+          gh release create "v$version" PrakashSetup.exe --target "$GITHUB_SHA" --title "Version $version" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

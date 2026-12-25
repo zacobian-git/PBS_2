@@ -1,3 +1,3 @@
-"""The version of the app. A release tag must have the same number: v1.0.0."""
+"""The version of the app. A new number on the main branch becomes a release."""
 
 VERSION = '1.0.0'

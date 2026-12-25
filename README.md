@@ -74,8 +74,8 @@ This installs the needed packages, starts the app on port 5000 and opens the bro
 
 ### Release a new version (developer)
 1. Change `VERSION` in `app/version.py` and write what is new in `CHANGELOG.md`. Installed apps show this text.
-2. Merge to `main`, then push a tag with the same number: `git tag v1.1.0 && git push origin v1.1.0`.
-3. GitHub Actions runs the tests, builds the installer, tests installing and updating on Windows, and only then publishes the release.
+2. Push it to `main`.
+3. GitHub Actions runs the tests, builds the installer, tests installing and updating on Windows, and only then publishes the release. Pushes to `main` with an already released number publish nothing.
 
 Installed apps look for updates in this repository, so it must stay public. To move them elsewhere, first release a version with the new address in `app/updater.py`.
 
