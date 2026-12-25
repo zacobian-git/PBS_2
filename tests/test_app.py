@@ -46,6 +46,9 @@ class AppTest(unittest.TestCase):
     def stock(self, product_id):
         return next(p['stock'] for p in self.ok('GET', '/api/products') if p['id'] == product_id)
 
+    def sell(self, product, quantity=1, url='/api/pos/sale', **extra):
+        return self.ok('POST', url, items=[{'productId': product, 'quantity': quantity}], **extra)
+
     def login_as(self, role):
         role_id = next(r['id'] for r in self.ok('GET', '/api/roles') if r['name'] == role)
         self.ok('POST', '/api/users', username=role, password=PASSWORD, fullName=role, roleId=role_id)
@@ -147,9 +150,6 @@ class SecurityTest(AppTest):
 
 
 class BillingTest(AppTest):
-    def sell(self, product, quantity=1, url='/api/pos/sale', **extra):
-        return self.ok('POST', url, items=[{'productId': product, 'quantity': quantity}], **extra)
-
     def test_pos_and_invoice_both_reduce_stock(self):
         rice = self.product()
         self.sell(rice, 2)
@@ -228,15 +228,13 @@ class BillingTest(AppTest):
 
         ret = self.ok('POST', '/api/returns', invoiceId=invoice['id'])['return']
         self.refused(400, 'POST', '/api/returns', invoiceId=invoice['id'])
-        done = self.ok('PUT', f"/api/returns/{ret['id']}/approve")['return']
-        self.refused(400, 'PUT', f"/api/returns/{ret['id']}/approve")
-        self.assertEqual((done['refundAmount'], self.stock(rice)), (200, 10))
+        self.assertEqual((ret['refundAmount'], self.stock(rice)), (200, 10))
         self.assertEqual(self.ok('GET', f'/api/loyalty/{ram}')['loyaltyPoints'], 0)
 
     def test_unpaid_return_refunds_nothing(self):
         invoice = self.sell(self.product(), 1, '/api/invoices', customerId=self.customer())['invoice']
         ret = self.ok('POST', '/api/returns', invoiceId=invoice['id'])['return']
-        self.assertEqual(self.ok('PUT', f"/api/returns/{ret['id']}/approve")['return']['refundAmount'], 0)
+        self.assertEqual(ret['refundAmount'], 0)
         self.assertEqual(self.ok('GET', '/api/payments'), [])
 
     def test_delete_keeps_old_bills(self):
@@ -285,6 +283,145 @@ class BillingTest(AppTest):
         self.assertEqual(self.ok('GET', '/api/products/barcode/890123')['sku'], 'R2')
 
 
+class StoreTest(AppTest):
+    """Udhaar khata, partial returns and medical store rules."""
+
+    def credit(self, product, quantity, customer, **extra):
+        return self.sell(product, quantity, customerId=customer, paymentMethod='Udhaar', **extra)
+
+    def medical(self):
+        self.ok('POST', '/api/settings', **{**self.ok('GET', '/api/settings'), 'shopType': 'medical'})
+
+    def test_udhaar_sale_and_payment_oldest_first(self):
+        rice, ram = self.product(), self.customer()
+        self.refused(400, 'POST', '/api/pos/sale', paymentMethod='Udhaar', items=[{'productId': rice, 'quantity': 1}])
+        self.ok('POST', '/api/old-dues', customerId=ram, amount=50, date='2026-01-05')
+        first = self.credit(rice, 1, ram, initialPayment=30)
+        self.credit(rice, 2, ram)
+        self.assertEqual((first['status'], first['dueAmount'], self.stock(rice)), ('Partial', 70, 7))
+        self.assertEqual(self.ok('GET', '/api/khata')[0]['due'], 320)
+        self.assertEqual(self.ok('GET', '/api/dashboard/stats')['totalRevenue'], 0)
+
+        url = f'/api/khata/{ram}/payments'
+        self.refused(400, 'POST', url, amount=320.01)
+        self.assertEqual(self.ok('POST', url, amount=130, method='UPI')['due'], 190)
+        status = {i['invoiceNo']: i['status'] for i in self.ok('GET', '/api/invoices')}
+        self.assertEqual(status, {'UDHAAR-0001': 'Paid', 'INV-00001': 'Paid', 'INV-00002': 'Partial'})
+        # Old udhaar is money collected, not a sale
+        self.assertEqual(self.ok('GET', '/api/dashboard/stats')['totalRevenue'], 100)
+
+        self.refused(400, 'DELETE', f'/api/customers/{ram}')
+        self.ok('POST', url, amount=190)
+        khata = self.ok('GET', f'/api/khata/{ram}')
+        self.assertEqual((khata['due'], khata['entries'][-1]['balance']), (0, 0))
+        self.ok('DELETE', f'/api/customers/{ram}')
+
+    def test_partial_return_of_paid_bill(self):
+        rice, ram = self.product(), self.customer()
+        bill = self.sell(rice, 3, customerId=ram, discountPercent=10, taxPercent=5)  # 283.50
+        item = bill['items'][0]['id']
+        give = lambda quantity, **extra: {'invoiceId': bill['id'], 'items': [
+            {'invoiceItemId': item, 'quantity': quantity, **extra}]}
+        self.refused(400, 'POST', '/api/returns', **give(4))
+        self.refused(400, 'POST', '/api/returns', **give(0))
+        self.refused(400, 'POST', '/api/returns', invoiceId=bill['id'], items=[])
+        one = self.ok('POST', '/api/returns', **give(1))['return']
+        self.assertEqual((one['refundAmount'], self.stock(rice)), (94.5, 8))
+        self.assertEqual(self.ok('GET', '/api/reports/sales')['totalRevenue'], 189)
+        # Damaged goods do not go back to stock
+        rest = self.ok('POST', '/api/returns', **give(2, restock=False))['return']
+        self.assertEqual((rest['refundAmount'], self.stock(rice)), (189, 8))
+        invoice = self.ok('GET', '/api/invoices')[0]
+        self.assertEqual((invoice['status'], invoice['dueAmount'], invoice['paidAmount']), ('Returned', 0, 0))
+        self.assertEqual(self.ok('GET', f'/api/loyalty/{ram}')['loyaltyPoints'], 0)
+        self.refused(400, 'POST', '/api/returns', **give(1))
+
+    def test_return_reduces_udhaar_before_refunding(self):
+        rice, ram = self.product(), self.customer()
+        bill = self.credit(rice, 3, ram, initialPayment=150)
+        item = bill['items'][0]['id']
+        ret = lambda: self.ok('POST', '/api/returns', invoiceId=bill['id'],
+                              items=[{'invoiceItemId': item, 'quantity': 1}])['return']['refundAmount']
+        self.assertEqual(ret(), 0)      # owes 150 -> 50
+        self.assertEqual(self.ok('GET', '/api/khata')[0]['due'], 50)
+        self.assertEqual(ret(), 50)     # owes 50 -> 0, 50 back
+        self.assertEqual(self.ok('GET', '/api/invoices')[0]['status'], 'Paid')
+        khata = self.ok('GET', f'/api/khata/{ram}')
+        self.assertEqual((khata['due'], khata['entries'][-1]['balance']), (0, 0))
+
+    def test_old_paid_bill_without_payment_entry(self):
+        rice, ram = self.product(), self.customer()
+        bill = self.sell(rice, 2, customerId=ram)
+        with sqlite3.connect(get_db_path()) as db:
+            db.execute('DELETE FROM Payments')
+        khata = self.ok('GET', f'/api/khata/{ram}')
+        self.assertEqual((khata['due'], khata['entries'][-1]['balance']), (0, 0))
+        ret = self.ok('POST', '/api/returns', invoiceId=bill['id'])['return']
+        self.assertEqual(ret['refundAmount'], 200)
+        self.assertEqual(self.ok('GET', f'/api/khata/{ram}')['entries'][-1]['balance'], 0)
+
+    def test_old_udhaar_cannot_be_returned(self):
+        due = self.ok('POST', '/api/old-dues', customerId=self.customer(), amount=5)['invoiceId']
+        self.refused(400, 'POST', '/api/returns', invoiceId=due)
+
+    def batches(self):
+        return {b['batchNo']: b['quantity'] for b in self.ok('GET', '/api/batches')}
+
+    def test_first_expiry_is_sold_first_and_expired_never(self):
+        med = self.product('Crocin', stock=5, batchNo='B2', expiryDate='2099-12')
+        url = '/api/stock-movements'
+        self.ok('POST', url, productId=med, type='in', quantity=4, batchNo='B1', expiryDate='2098-02')
+        self.ok('POST', url, productId=med, type='in', quantity=3, batchNo='OLD', expiryDate='2020-01')
+        self.refused(400, 'POST', url, productId=med, type='in', quantity=1, batchNo='B1', expiryDate='2097-01')
+        self.refused(400, 'POST', url, productId=med, type='in', quantity=1, batchNo='X', expiryDate='soon')
+        product = self.ok('GET', '/api/products')[0]
+        self.assertEqual((product['stock'], product['sellable']), (12, 9))
+        self.refused(400, 'POST', '/api/pos/sale', items=[{'productId': med, 'quantity': 10}])
+
+        bill = self.sell(med, 6)
+        self.assertEqual([(i['batchNo'], i['quantity'], i['expiryDate']) for i in bill['items']],
+                         [('B1', 4, '2098-02-28'), ('B2', 2, '2099-12-31')])
+        self.assertEqual(self.batches(), {'OLD': 3, 'B2': 3})
+        self.ok('POST', '/api/returns', invoiceId=bill['id'], items=[{'invoiceItemId': bill['items'][0]['id'], 'quantity': 1}])
+        self.assertEqual(self.batches(), {'OLD': 3, 'B1': 1, 'B2': 3})
+
+        old = next(b for b in self.ok('GET', '/api/batches') if b['batchNo'] == 'OLD')
+        self.refused(400, 'POST', url, productId=med, type='out', quantity=4, batchId=old['id'])
+        self.ok('POST', url, productId=med, type='out', quantity=3, batchId=old['id'], reason='Expired')
+        self.assertEqual((self.batches(), self.stock(med)), ({'B1': 1, 'B2': 3}, 4))
+
+    def test_movement_edits_keep_batches_right(self):
+        med = self.product('Crocin', stock=2)
+        url = '/api/stock-movements'
+        movement = self.ok('POST', url, productId=med, type='in', quantity=5, batchNo='B1')['stockMovement']['id']
+        self.ok('PUT', f'{url}/{movement}', productId=med, type='in', quantity=3)
+        self.assertEqual((self.batches(), self.stock(med)), ({'B1': 3}, 5))
+        self.ok('DELETE', f'{url}/{movement}')
+        self.assertEqual((self.batches(), self.stock(med)), ({}, 2))
+        self.ok('POST', url, productId=med, type='in', quantity=5, batchNo='B1')
+        self.ok('PUT', f'/api/products/{med}', name='Crocin', price=1, stock=4)  # loose stock goes first
+        self.assertEqual((self.batches(), self.stock(med)), ({'B1': 4}, 4))
+
+    def test_prescription_needs_doctor_in_medical_store(self):
+        med = self.product('Azithral', prescriptionRequired=True)
+        self.sell(med)  # general store: no check
+        self.medical()
+        items = [{'productId': med, 'quantity': 1}]
+        self.refused(400, 'POST', '/api/pos/sale', items=items)
+        self.refused(400, 'POST', '/api/pos/sale', items=items, doctorName='Dr. Rao')
+        bill = self.sell(med, doctorName='Dr. Rao', patientName='Sita')
+        self.assertEqual((bill['doctorName'], bill['patientName']), ('Dr. Rao', 'Sita'))
+        self.refused(400, 'POST', '/api/settings', shopType='x')
+
+    def test_cashier_can_take_khata_payment_only(self):
+        rice, ram = self.product(), self.customer()
+        self.credit(rice, 1, ram)
+        cashier = self.login_as('cashier')
+        self.assertEqual(cashier.post(f'/api/khata/{ram}/payments', json={'amount': 40}).json['due'], 60)
+        self.refused(403, 'POST', '/api/old-dues', client=cashier, customerId=ram, amount=5)
+        self.refused(403, 'POST', '/api/returns', client=cashier, invoiceId='x')
+
+
 class MigrationTest(unittest.TestCase):
     def test_old_database_is_upgraded(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -295,14 +432,19 @@ class MigrationTest(unittest.TestCase):
             for table, column in (('Products', 'isActive'), ('Customers', 'isActive'), ('Suppliers', 'isActive'),
                                   ('Vendors', 'isActive'), ('Settings', 'nextInvoiceNumber'),
                                   ('Users', 'mustChangePassword'), ('StockMovements', 'source'),
-                                  ('InvoiceItems', 'cost'), ('Invoices', 'stockDeducted')):
+                                  ('InvoiceItems', 'cost'), ('Invoices', 'stockDeducted'), ('Settings', 'shopType'),
+                                  ('Products', 'genericName'), ('InvoiceItems', 'returnedQty'), ('Invoices', 'kind'),
+                                  ('InvoiceItems', 'batchId'), ('Invoices', 'returnedAmount'), ('Returns', 'totalAmount'),
+                                  ('ReturnItems', 'invoiceItemId')):
                 db.execute(f'ALTER TABLE {table} DROP COLUMN {column}')
+            db.execute('DROP TABLE ProductBatches')
             db.execute("UPDATE Users SET password = 'admin123'")  # very old versions stored plain text
             db.execute("INSERT INTO Products (id, name, price, cost, stock) VALUES ('p', 'Rice', 100, 60, 8)")
             for invoice, note in (('pos', 'POS Sale Payment'), ('normal', 'x')):
                 db.execute("INSERT INTO Invoices (id, invoiceNo, total, status) VALUES (?, ?, 100, 'Paid')", (invoice, invoice))
                 db.execute("INSERT INTO InvoiceItems (invoiceId, productId, quantity, price) VALUES (?, 'p', 1, 100)", (invoice,))
                 db.execute("INSERT INTO Payments (id, invoiceId, amount, notes) VALUES (?, ?, 100, ?)", (invoice, invoice, note))
+                db.execute("INSERT INTO Returns (id, invoiceId) VALUES (?, ?)", (invoice, invoice))  # left pending
             db.commit()
             db.close()
 
@@ -314,8 +456,8 @@ class MigrationTest(unittest.TestCase):
 
             # Only the POS bill took stock out, so only its return puts stock back
             for invoice in ('pos', 'normal'):
-                ret = client.post('/api/returns', json={'invoiceId': invoice}).json['return']['id']
-                self.assertEqual(client.put(f'/api/returns/{ret}/approve').status_code, 200)
+                self.assertEqual(client.put(f'/api/returns/{invoice}/approve').status_code, 200)
+                self.assertEqual(client.put(f'/api/returns/{invoice}/approve').status_code, 400)
             self.assertEqual(client.get('/api/products').json[0]['stock'], 9)
 
 

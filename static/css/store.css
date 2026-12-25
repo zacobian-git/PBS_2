@@ -1,0 +1,106 @@
+/* Shop type, khata, returns, and the soft animations used across the app */
+
+body:not([data-shop-type="medical"]) .medical-only { display: none !important; }
+
+/* ---------- Shared pieces ---------- */
+.sub-line { font-size: 11px; color: #888; font-weight: 400; }
+.hint { font-size: 13px; color: #666; margin-bottom: 14px; }
+.empty-cell { text-align: center; padding: 30px !important; color: #888; }
+.table-wrap { background: white; border-radius: 10px; border: 1px solid #e0e0e0; overflow-x: auto; }
+.table-wrap .table { border: none; }
+.info-strip { background: #f0faf7; border-radius: 8px; padding: 12px 14px; font-size: 13px; margin-bottom: 14px; }
+.row-actions { display: flex; align-items: center; gap: 8px; }
+.stat-card.clickable { cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ---------- Shop type picker ---------- */
+.shop-types { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+.shop-type { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 16px; border: 2px solid #e5e9e6; border-radius: 12px; cursor: pointer; }
+.shop-type input { position: absolute; opacity: 0; width: 0; height: 0; }
+.shop-type small { color: #777; line-height: 1.4; }
+.shop-type-icon { font-size: 26px; }
+.shop-type:hover { border-color: #a9ddcf; }
+.shop-type:has(input:checked) { border-color: #3bb89e; background: #f0faf7; }
+.shop-type:has(input:focus-visible) { outline: 2px solid #2d8c74; outline-offset: 2px; }
+
+/* ---------- Medicine ---------- */
+.medical-box { background: #f6fbff; border: 1px solid #d8eaf7; border-radius: 10px; padding: 14px; margin-bottom: 16px; }
+.medical-box-title { font-size: 13px; font-weight: 700; color: #2c5c7a; margin-bottom: 10px; }
+.check-line { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
+.expiry-list { display: grid; gap: 8px; max-height: 280px; overflow-y: auto; }
+.expiry-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; background: #fffaf0; font-size: 13px; }
+.expiry-row.expired { background: #fdf0ef; }
+
+[data-shop-type="medical"] .pos-item { aspect-ratio: auto; height: auto; min-height: 140px; }
+.pos-item .badge { align-self: center; margin-bottom: 4px; }
+
+/* ---------- Khata and returns ---------- */
+.khata-due { display: flex; justify-content: space-between; align-items: center; background: #fdf0ef; color: #7c2d25; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; }
+.khata-due strong { font-size: 24px; color: #e74c3c; }
+.khata-pay { grid-template-columns: 1fr 1fr auto; align-items: end; margin-bottom: 6px; }
+.khata-pay .btn-primary { margin-bottom: 16px; }
+#khataLedger .sub-line { display: block; }
+.pick-list { margin-top: 8px; max-height: 320px; overflow-y: auto; }
+.pick-item { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.pick-item:hover { background: #f0faf7; }
+.pick-item > div:last-child { text-align: right; white-space: nowrap; }
+.return-qty { width: 80px; padding: 6px; border: 1px solid #ddd; border-radius: 6px; }
+.return-restock { width: 18px; height: 18px; }
+
+/* Fields that open when needed */
+.reveal { display: none; }
+.reveal.open { display: block; animation: softIn 0.25s ease-out; }
+.form-row.reveal.open { display: grid; }
+
+/* ---------- Soft animations ---------- */
+@keyframes softIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes bump { 40% { transform: scale(1.12); } }
+@keyframes toastIn { from { opacity: 0; transform: translateY(-16px); } to { opacity: 1; transform: none; } }
+
+.page.active { animation: softIn 0.28s ease-out; }
+.page.active .stat-card { animation: softIn 0.35s ease-out backwards; }
+.page.active .stat-card:nth-child(2) { animation-delay: 0.03s; }
+.page.active .stat-card:nth-child(3) { animation-delay: 0.06s; }
+.page.active .stat-card:nth-child(4) { animation-delay: 0.09s; }
+.page.active .stat-card:nth-child(n+5) { animation-delay: 0.12s; }
+.settings-tab-content.active, .report-tab { animation: softIn 0.25s ease-out; }
+.bump { display: inline-block; animation: bump 0.3s ease-out; }
+
+.btn-primary, .btn-secondary, .btn-danger, .btn-success, .btn-warning {
+  transition: background-color 0.18s, box-shadow 0.18s, transform 0.12s, filter 0.18s, opacity 0.18s;
+}
+.btn-primary:hover:not(:disabled), .btn-danger:hover:not(:disabled), .btn-success:hover:not(:disabled), .btn-warning:hover:not(:disabled) {
+  filter: brightness(1.06); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+.btn-secondary:hover:not(:disabled) { background: #e4ebe9; }
+.btn-primary:active, .btn-secondary:active, .btn-danger:active, .btn-success:active, .btn-warning:active { transform: scale(0.97); }
+
+.stat-card, .shop-type, .pick-item { transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s, background-color 0.2s; }
+.stat-card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(31, 59, 54, 0.08); }
+.table tbody tr { transition: background-color 0.15s; }
+.form-group input, .form-group select, .form-group textarea, .search-box { transition: border-color 0.18s, box-shadow 0.18s; }
+.form-group input:focus, .form-group select:focus, .form-group textarea:focus, .search-box:focus {
+  outline: none; border-color: #3bb89e; box-shadow: 0 0 0 3px rgba(59, 184, 158, 0.15);
+}
+
+/* Popups fade both in and out, so they stay in the layout but hidden */
+.modal { display: flex; opacity: 0; visibility: hidden; transition: opacity 0.2s ease, visibility 0.2s; }
+.modal.active { opacity: 1; visibility: visible; }
+.modal .modal-content { transform: translateY(14px) scale(0.98); transition: transform 0.22s ease-out; }
+.modal.active .modal-content { transform: none; }
+
+/* Messages float on top, so they are visible over popups too */
+#successMsg, #errorMsg {
+  position: fixed; top: 18px; right: 18px; left: auto; max-width: min(380px, calc(100vw - 36px));
+  z-index: 9000; margin: 0; border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15); font-size: 14px;
+}
+#successMsg.show, #errorMsg.show { animation: toastIn 0.25s ease-out; }
+
+@media (max-width: 768px) {
+  .shop-types, .khata-pay { grid-template-columns: 1fr; }
+  .form-row.reveal.open { display: block; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
+}

@@ -41,11 +41,21 @@
         <div class="stat-label">Profit (30d)</div>
         <div class="stat-value" id="dashProfit">₹0</div>
       </div>
+      <div class="stat-card clickable" onclick="switchPage('khata')">
+        <div class="stat-icon">📒</div>
+        <div class="stat-label">Udhaar to collect</div>
+        <div class="stat-value" id="dashUdhaar" style="color: #e74c3c;">₹0</div>
+      </div>
       <div class="stat-card">
         <div class="stat-icon">👥</div>
         <div class="stat-label">Total Customers</div>
         <div class="stat-value" id="dashCustomers">0</div>
       </div>
+    </div>
+
+    <div class="card medical-only" style="margin-bottom: 20px;">
+      <div class="card-title">⏰ Expired or expiring in 90 days</div>
+      <div class="expiry-list"></div>
     </div>
 
     <div class="grid-2">

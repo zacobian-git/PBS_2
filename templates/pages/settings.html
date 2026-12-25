@@ -14,7 +14,27 @@
     <!-- Business Settings Tab -->
     <div id="business-settings" class="settings-tab-content active">
       <div style="background: white; border-radius: 10px; padding: 25px; border: 1px solid #e0e0e0; max-width: 600px;">
-        <h3 style="margin-bottom: 20px; font-size: 16px; font-weight: 600; color: #2c3e3a;">Business Information</h3>
+        <h3 style="margin-bottom: 12px; font-size: 16px; font-weight: 600; color: #2c3e3a;">Shop Type</h3>
+        <div class="shop-types">
+          <label class="shop-type">
+            <input type="radio" name="shopType" value="general" onchange="applyShopType(this.value)">
+            <span class="shop-type-icon">🛒</span>
+            <strong>General store</strong>
+            <small>Kirana and daily items</small>
+          </label>
+          <label class="shop-type">
+            <input type="radio" name="shopType" value="medical" onchange="applyShopType(this.value)">
+            <span class="shop-type-icon">💊</span>
+            <strong>Medical store</strong>
+            <small>Adds batch, expiry and prescription. General items work too.</small>
+          </label>
+        </div>
+        <div class="form-group medical-only">
+          <label>Drug Licence No. (printed on bills)</label>
+          <input type="text" id="drugLicenseNo" placeholder="e.g. 20B/21B-12345">
+        </div>
+
+        <h3 style="margin: 24px 0 20px; font-size: 16px; font-weight: 600; color: #2c3e3a;">Business Information</h3>
 
         <div class="form-group">
           <label>Business Name</label>

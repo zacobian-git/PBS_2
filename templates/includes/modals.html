@@ -67,6 +67,10 @@
       <option value="Box">Box</option>
       <option value="Bundle">Bundle</option>
       <option value="Pack">Pack</option>
+      <option value="Bottle">Bottle</option>
+      <option value="Strip">Strip</option>
+      <option value="Tablet">Tablet</option>
+      <option value="Tube">Tube</option>
     </select>
   </div>
 
@@ -89,6 +93,37 @@
     <div class="form-group">
       <label>Min Stock Level</label>
       <input type="number" id="productMinStock" placeholder="10">
+    </div>
+  </div>
+
+  <div class="medical-only medical-box">
+    <div class="medical-box-title">💊 Medicine details</div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Batch No.</label>
+        <input type="text" id="productBatchNo" placeholder="As printed on the pack">
+      </div>
+      <div class="form-group">
+        <label>Expiry (month)</label>
+        <input type="month" id="productExpiry" placeholder="YYYY-MM">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Salt / Generic name</label>
+        <input type="text" id="productGenericName" placeholder="e.g. Paracetamol 500mg">
+      </div>
+      <div class="form-group">
+        <label>Company</label>
+        <input type="text" id="productManufacturer" placeholder="Manufacturer">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Rack / Shelf</label>
+        <input type="text" id="productRack" placeholder="e.g. A-3">
+      </div>
+      <label class="check-line"><input type="checkbox" id="productRx"> Prescription needed (Schedule H / H1)</label>
     </div>
   </div>
 
@@ -340,7 +375,7 @@
   <div class="form-row">
     <div class="form-group">
       <label>Type</label>
-      <select id="stockType">
+      <select id="stockType" onchange="updateStockBatchFields()">
         <option value="in">Stock In</option>
         <option value="out">Stock Out</option>
       </select>
@@ -348,6 +383,19 @@
     <div class="form-group">
       <label>Quantity</label>
       <input type="number" id="stockQuantity" placeholder="0" step="0.001">
+    </div>
+  </div>
+
+  <div class="medical-only" id="stockBatchFields">
+    <div class="form-row">
+      <div class="form-group">
+        <label>Batch No.</label>
+        <input type="text" id="stockBatchNo" placeholder="As printed on the pack">
+      </div>
+      <div class="form-group">
+        <label>Expiry (month)</label>
+        <input type="month" id="stockExpiry" placeholder="YYYY-MM">
+      </div>
     </div>
   </div>
 
@@ -563,6 +611,10 @@
       <option value="Box">Box</option>
       <option value="Bundle">Bundle</option>
       <option value="Pack">Pack</option>
+      <option value="Bottle">Bottle</option>
+      <option value="Strip">Strip</option>
+      <option value="Tablet">Tablet</option>
+      <option value="Tube">Tube</option>
     </select>
   </div>
 
@@ -585,6 +637,27 @@
     <div class="form-group">
       <label>Min Stock Level</label>
       <input type="number" id="editProductMinStock" placeholder="10">
+    </div>
+  </div>
+
+  <div class="medical-only medical-box">
+    <div class="medical-box-title">💊 Medicine details</div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Salt / Generic name</label>
+        <input type="text" id="editProductGenericName" placeholder="e.g. Paracetamol 500mg">
+      </div>
+      <div class="form-group">
+        <label>Company</label>
+        <input type="text" id="editProductManufacturer" placeholder="Manufacturer">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Rack / Shelf</label>
+        <input type="text" id="editProductRack" placeholder="e.g. A-3">
+      </div>
+      <label class="check-line"><input type="checkbox" id="editProductRx"> Prescription needed (Schedule H / H1)</label>
     </div>
   </div>
 
@@ -802,3 +875,127 @@
 </div>
 </div>
 
+<!-- Return Items Modal -->
+<div class="modal" id="returnModal">
+<div class="modal-content" style="max-width: 720px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Return Items</h2>
+    <button class="close-btn" onclick="closeModal('returnModal')">&times;</button>
+  </div>
+
+  <div class="form-group" id="returnInvoiceSearchGroup">
+    <label>Find the bill</label>
+    <input type="text" id="returnInvoiceSearch" placeholder="Bill number, customer or product" oninput="searchReturnInvoices()">
+    <div id="returnInvoiceResults" class="pick-list"></div>
+  </div>
+
+  <div id="returnDetails" style="display: none;">
+    <div id="returnInvoiceInfo" class="info-strip"></div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th>Item</th><th>Sold</th><th>Return qty</th><th>Back to stock</th></tr>
+        </thead>
+        <tbody id="returnItems"></tbody>
+      </table>
+    </div>
+    <div class="form-row" style="margin-top: 16px;">
+      <div class="form-group">
+        <label>Reason</label>
+        <select id="returnReason">
+          <option>Customer changed mind</option>
+          <option>Wrong item</option>
+          <option>Damaged</option>
+          <option>Expired</option>
+          <option>Other</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Refund by</label>
+        <select id="returnRefundMethod">
+          <option>Cash</option>
+          <option>UPI</option>
+          <option>Card</option>
+          <option>Bank Transfer</option>
+        </select>
+      </div>
+    </div>
+    <div id="returnSummary" class="info-strip"></div>
+    <div style="display: flex; gap: 10px;">
+      <button class="btn-primary" id="saveReturnBtn" onclick="saveReturn()">Complete Return</button>
+      <button class="btn-secondary" onclick="closeModal('returnModal')">Cancel</button>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- Khata Ledger Modal -->
+<div class="modal" id="khataModal">
+<div class="modal-content" style="max-width: 760px;">
+  <div class="modal-header">
+    <h2 class="modal-title" id="khataCustomerName">Khata</h2>
+    <button class="close-btn" onclick="closeModal('khataModal')">&times;</button>
+  </div>
+  <div class="khata-due">
+    <span>Total udhaar</span>
+    <strong id="khataDue">₹0</strong>
+  </div>
+  <div id="khataPaymentForm" class="form-row khata-pay">
+    <div class="form-group">
+      <label>Amount received</label>
+      <input type="number" id="khataAmount" min="0" step="0.01" placeholder="0">
+    </div>
+    <div class="form-group">
+      <label>Method</label>
+      <select id="khataMethod">
+        <option>Cash</option>
+        <option>UPI</option>
+        <option>Card</option>
+        <option>Bank Transfer</option>
+      </select>
+    </div>
+    <button class="btn-primary" onclick="saveKhataPayment()">Receive Payment</button>
+  </div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>Date</th><th>Details</th><th>Udhaar (+)</th><th>Jama (−)</th><th>Balance</th></tr>
+      </thead>
+      <tbody id="khataLedger"></tbody>
+    </table>
+  </div>
+</div>
+</div>
+
+<!-- Old Udhaar Modal -->
+<div class="modal" id="oldDueModal">
+<div class="modal-content" style="max-width: 460px;">
+  <div class="modal-header">
+    <h2 class="modal-title">Add Old Udhaar</h2>
+    <button class="close-btn" onclick="closeModal('oldDueModal')">&times;</button>
+  </div>
+  <p class="hint">For udhaar from your paper khata. It is not counted as a sale.</p>
+  <div class="form-group">
+    <label>Customer *</label>
+    <select id="oldDueCustomer"></select>
+  </div>
+  <div class="form-row">
+    <div class="form-group">
+      <label>Amount *</label>
+      <input type="number" id="oldDueAmount" min="0" step="0.01" placeholder="0">
+    </div>
+    <div class="form-group">
+      <label>Date</label>
+      <input type="date" id="oldDueDate">
+    </div>
+  </div>
+  <div class="form-group">
+    <label>Note</label>
+    <input type="text" id="oldDueNotes" placeholder="Optional">
+  </div>
+  <div style="display: flex; gap: 10px;">
+    <button class="btn-primary" onclick="saveOldDue()">Save</button>
+    <button class="btn-secondary" onclick="closeModal('oldDueModal')">Cancel</button>
+  </div>
+</div>
+</div>

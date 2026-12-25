@@ -202,6 +202,17 @@ The system will automatically:
 - **Pending** - Awaiting payment
 - **Paid** - Payment received
 
+### Udhaar Khata (📒)
+- In POS, choose the payment method **Udhaar** and a customer. Any cash received now is taken off, the rest goes to the khata
+- The page lists who owes how much and since when. **Khata / Jama** shows the full ledger and receives a payment, which settles the oldest bill first
+- **WhatsApp** opens a ready reminder message; you press send yourself
+- **+ Old Udhaar** adds what is written in your paper khata. It is not counted as a sale
+
+### Returns (↩️)
+- Use **Return** on an invoice, or **+ New Return**, and enter the quantity that came back
+- The value first reduces the customer's udhaar. Only money already paid beyond that is refunded
+- Untick **Back to stock** for damaged or expired goods
+
 ### Payments (💳)
 **Features:**
 - Record all payments received
@@ -248,6 +259,15 @@ The system will automatically:
   - Out of stock items
   - Low stock items
 - Helps identify slow-moving items
+
+### Shop Type: General or Medical
+Choose it in Settings → Business Settings. A medical store also gets:
+- Batch number and expiry on stock, salt name, company, rack, and search by salt
+- The batch that expires first is sold first. Expired stock cannot be sold
+- A list of stock that is expired or expires in 90 days, on the Dashboard and Stock pages
+- Doctor and patient name for prescription medicine, and drug licence number, batch and expiry on the bill
+
+General items work in a medical store too. Switching back only hides these fields; nothing is deleted.
 
 ### Settings (⚙️)
 **Configure:**

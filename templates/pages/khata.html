@@ -1,0 +1,39 @@
+<!-- Udhaar Khata -->
+  <div class="page" id="khata">
+    <div class="page-header">
+      <h1 class="page-title">Udhaar Khata</h1>
+      <button class="btn-primary" id="addOldDueBtn" onclick="showOldDueModal()">+ Old Udhaar</button>
+    </div>
+
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="stat-icon">📒</div>
+        <div class="stat-label">Total udhaar to collect</div>
+        <div class="stat-value" id="khataTotal" style="color: #e74c3c;">₹0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">👥</div>
+        <div class="stat-label">Customers with udhaar</div>
+        <div class="stat-value" id="khataCount">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">⏳</div>
+        <div class="stat-label">Older than 30 days</div>
+        <div class="stat-value" id="khataOld">₹0</div>
+      </div>
+    </div>
+
+    <div class="filter-group" style="margin-bottom: 12px; display: flex; gap: 10px; flex-wrap: wrap;">
+      <input type="text" id="khataSearch" class="search-box" placeholder="Search name or phone..." oninput="renderKhata()">
+      <select id="khataOpenCustomer" class="search-box" onchange="openKhata(this.value); this.value = '';"></select>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th>Customer</th><th>Phone</th><th>Bills</th><th>Oldest</th><th>Udhaar</th><th>Action</th></tr>
+        </thead>
+        <tbody id="khataTable"></tbody>
+      </table>
+    </div>
+  </div>

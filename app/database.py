@@ -100,6 +100,40 @@ def migrate_database(conn):
         """)
         conn.commit()
 
+    # Shop type (general or medical) and the details a medical store needs
+    add_column_if_missing('Settings', 'shopType', "TEXT DEFAULT 'general'")
+    add_column_if_missing('Settings', 'drugLicenseNo', "TEXT DEFAULT ''")
+    for column in ('genericName', 'manufacturer', 'rack'):
+        add_column_if_missing('Products', column, "TEXT")
+    add_column_if_missing('Products', 'prescriptionRequired', "INTEGER DEFAULT 0")
+    for column in ('doctorName', 'patientName'):
+        add_column_if_missing('Invoices', column, "TEXT")
+    add_column_if_missing('StockMovements', 'batchId', "TEXT")
+    for column in ('batchId', 'batchNo', 'expiryDate'):
+        add_column_if_missing('InvoiceItems', column, "TEXT")
+
+    # 'sale', or 'opening' for udhaar carried over from before this app
+    add_column_if_missing('Invoices', 'kind', "TEXT DEFAULT 'sale'")
+
+    # Returns of single items. Earlier returns always covered the whole invoice.
+    add_column_if_missing('ReturnItems', 'invoiceItemId', "INTEGER")
+    add_column_if_missing('ReturnItems', 'restocked', "INTEGER DEFAULT 1")
+    add_column_if_missing('Returns', 'refundMethod', "TEXT")
+    add_column_if_missing('InvoiceItems', 'restockedQty', "REAL DEFAULT 0")
+    if add_column_if_missing('InvoiceItems', 'returnedQty', "REAL DEFAULT 0"):
+        cursor.execute("""
+            UPDATE InvoiceItems SET returnedQty = quantity, restockedQty = quantity
+            WHERE invoiceId IN (SELECT id FROM Invoices WHERE status = 'Returned')
+        """)
+    if add_column_if_missing('Invoices', 'returnedAmount', "REAL DEFAULT 0"):
+        cursor.execute("UPDATE Invoices SET returnedAmount = total WHERE status = 'Returned'")
+    if add_column_if_missing('Returns', 'totalAmount', "REAL DEFAULT 0"):
+        cursor.execute("""
+            UPDATE Returns SET totalAmount = (SELECT total FROM Invoices WHERE id = invoiceId)
+            WHERE status = 'Approved'
+        """)
+    conn.commit()
+
 def reset_database():
     """Delete all data and create the default records again."""
     conn = get_db_connection()
@@ -544,7 +578,22 @@ def init_database():
         )
     ''')
 
+    # Stock of a product that has a batch number or expiry date. Products.stock is the
+    # total, and includes stock that is not in any batch.
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS ProductBatches (
+            id TEXT PRIMARY KEY,
+            productId TEXT NOT NULL,
+            batchNo TEXT NOT NULL DEFAULT '',
+            expiryDate TEXT,
+            quantity REAL NOT NULL DEFAULT 0,
+            createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (productId) REFERENCES Products(id) ON DELETE CASCADE
+        )
+    ''')
+
     # Create indices for better query performance
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_batches_product ON ProductBatches(productId)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_attendance_date ON Attendance(date)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_attendance_staff ON Attendance(staffId)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_staff_location ON Staff(locationId)')

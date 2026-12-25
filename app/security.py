@@ -36,12 +36,13 @@ PASSWORD_CHANGE_PATHS = {'/api/me', '/api/account/password'}
 ALL_PAGES = [
     'dashboard', 'pos', 'products', 'inventory', 'suppliers', 'invoices', 'payments',
     'vendors', 'expenses', 'staff', 'attendance', 'customers', 'create', 'reports', 'settings',
+    'khata', 'returns',
 ]
 ROLE_PAGES = {
     'admin': ALL_PAGES,
     'manager': ALL_PAGES,
     'accountant': ALL_PAGES,
-    'cashier': ['pos', 'invoices', 'payments', 'create'],
+    'cashier': ['pos', 'khata', 'invoices', 'payments', 'create'],
     'warehouse': ['products', 'inventory'],
 }
 
@@ -50,11 +51,12 @@ LIMITED_ROLES = {
     'cashier': {
         ('GET', 'settings'), ('GET', 'customers'), ('GET', 'products'), ('GET', 'barcode'),
         ('GET', 'invoices'), ('GET', 'payments'), ('GET', 'promotions'), ('GET', 'loyalty'),
+        ('GET', 'khata'), ('POST', 'khata'), ('GET', 'batches'),
         ('POST', 'pos'), ('POST', 'invoices'), ('POST', 'payments'),
     },
     'warehouse': {
         ('GET', 'settings'), ('GET', 'products'), ('GET', 'barcode'),
-        ('GET', 'stock-movements'), ('GET', 'suppliers'), ('POST', 'products'),
+        ('GET', 'stock-movements'), ('GET', 'suppliers'), ('GET', 'batches'), ('POST', 'products'),
     },
 }
 

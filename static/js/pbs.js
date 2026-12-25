@@ -262,7 +262,7 @@ async function init() {
 
 async function loadAllData() {
   try {
-    const [settings, customers, products, suppliers, invoices, payments, movements, users, roles] = await Promise.all([
+    const [settings, customers, products, suppliers, invoices, payments, movements, users, roles, batches] = await Promise.all([
       apiFetch(`${API_URL}/settings`).then(r => r.json()),
       loadList('/customers'),
       loadList('/products'),
@@ -271,13 +271,16 @@ async function loadAllData() {
       loadList('/payments'),
       loadList('/stock-movements'),
       loadList('/users'),
-      loadList('/roles')
+      loadList('/roles'),
+      loadList('/batches')
     ]);
 
-    allData = { settings, customers, products, suppliers, invoices, payments, stockMovements: movements, users, roles, vendors: [], expenses: [], staff: [], vendorCategories: [] };
+    allData = { settings, customers, products, suppliers, invoices, payments, stockMovements: movements, users, roles, batches, vendors: [], expenses: [], staff: [], vendorCategories: [] };
   await loadVendorsAndExpenses();
   await loadStaffAndCategories();
   updateSidebarFromSettings();
+    applyShopType(settings.shopType);
+    renderExpiryLists();
     populateSelects();
     loadSettingsPage();
     loadProductsPage();
@@ -297,18 +300,23 @@ async function loadAllData() {
   }
 }
 
-function showMessage(msg) {
-  const el = document.getElementById('successMsg');
+let toastTimer;
+// Only the latest message is shown, so an old error does not stay next to a success
+function showToast(id, msg) {
+  clearTimeout(toastTimer);
+  ['successMsg', 'errorMsg'].forEach(other => document.getElementById(other).classList.remove('show'));
+  const el = document.getElementById(id);
   el.textContent = msg;
   el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 3000);
+  toastTimer = setTimeout(() => el.classList.remove('show'), id === 'errorMsg' ? 5000 : 3000);
+}
+
+function showMessage(msg) {
+  showToast('successMsg', msg);
 }
 
 function showError(msg) {
-  const el = document.getElementById('errorMsg');
-  el.textContent = msg;
-  el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 3000);
+  showToast('errorMsg', msg);
 }
 
 function switchPage(page, options = {}) {
@@ -345,8 +353,11 @@ function switchPage(page, options = {}) {
     document.getElementById('sidebarOverlay').classList.remove('active');
   }
 
+  applyShopType(allData.settings?.shopType); // drop an unsaved preview from Settings
   if (page === 'dashboard') loadDashboard();
   if (page === 'pos') loadPOSProducts();
+  if (page === 'khata') loadKhataPage();
+  if (page === 'returns') loadReturnsPage();
   if (page === 'expenses') loadExpensesPage();
   if (page === 'vendors') loadVendorsPage();
   if (page === 'staff') loadStaffPage();
@@ -495,7 +506,10 @@ async function saveProduct() {
     cost: parseFloat(document.getElementById('productCost').value) || 0,
     stock: parseFloat(document.getElementById('productStock').value) || 0,
     minStock: parseFloat(document.getElementById('productMinStock').value) || 10,
-    sku: document.getElementById('productSKU').value
+    sku: document.getElementById('productSKU').value,
+    batchNo: document.getElementById('productBatchNo').value,
+    expiryDate: document.getElementById('productExpiry').value,
+    ...readMedicineFields('product')
   };
 
   try {
@@ -520,7 +534,8 @@ function loadProductsPage() {
     if (!search) return true;
     return p.name.toLowerCase().includes(search) ||
       (p.category && p.category.toLowerCase().includes(search)) ||
-      (p.sku && p.sku.toLowerCase().includes(search));
+      (p.sku && p.sku.toLowerCase().includes(search)) ||
+      (p.genericName && p.genericName.toLowerCase().includes(search));
   });
 
   if (filteredProducts.length === 0) {
@@ -535,7 +550,7 @@ function loadProductsPage() {
     const margin = ((p.price - (p.cost || 0)) / p.price * 100).toFixed(1);
     return `
       <tr>
-        <td>${esc(p.name)}</td>
+        <td>${esc(p.name)}${medicineInfo(p)}</td>
         <td>${esc(p.category || '-')}</td>
         <td>${esc(p.unit || 'Pieces')}</td>
         <td>₹${(p.cost || 0).toFixed(2)}</td>
@@ -572,6 +587,9 @@ function showAddProductModal() {
   document.getElementById('productStock').value = '0';
   document.getElementById('productMinStock').value = '10';
   document.getElementById('productSKU').value = '';
+  document.getElementById('productBatchNo').value = '';
+  document.getElementById('productExpiry').value = '';
+  fillMedicineFields('product', {});
   openModal('productModal');
 }
 
@@ -579,7 +597,6 @@ function showAddProductModal() {
 let currentPosCategory = 'all';
 
 function loadPOSProducts() {
-  const grid = document.getElementById('posProductsGrid');
   const categories = [...new Set(allData.products.map(p => p.category).filter(c => c))];
   
   // Update category filters
@@ -587,31 +604,7 @@ function loadPOSProducts() {
   filterContainer.innerHTML = `<button class="btn-secondary btn-small ${currentPosCategory === 'all' ? 'active' : ''}" onclick="filterPosByCategory('all')">All</button>` + 
     categories.map(cat => `<button class="btn-secondary btn-small ${currentPosCategory === cat ? 'active' : ''}" data-category="${esc(cat)}" onclick="filterPosByCategory(this.dataset.category)">${esc(cat)}</button>`).join('');
 
-  const filteredProducts = allData.products.filter(p => {
-    const matchesCategory = currentPosCategory === 'all' || p.category === currentPosCategory;
-    return matchesCategory;
-  });
-
-  if (filteredProducts.length === 0) {
-    grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; padding: 40px; color: #888;">No products in this category</div>';
-    return;
-  }
-
-  grid.innerHTML = filteredProducts.map(p => {
-    const isOutOfStock = p.stock <= 0;
-    const isLowStock = p.stock > 0 && p.stock <= p.minStock;
-    return `
-      <div class="pos-item ${isOutOfStock ? 'out-of-stock' : ''} ${isLowStock ? 'low-stock-warning' : ''}" 
-           onclick="addToCart('${p.id}')">
-        <div class="pos-item-name">${esc(p.name)}</div>
-        <div class="pos-item-price">₹${p.price.toFixed(2)}</div>
-        <div style="font-size: 11px; color: #666; margin-bottom: 4px;">Unit: ${esc(p.unit || 'Pieces')}</div>
-        <div class="pos-item-stock">
-          ${isOutOfStock ? 'Out of stock' : `${esc(p.stock)} in stock`}
-        </div>
-      </div>
-    `;
-  }).join('');
+  filterPosProducts();
 }
 
 function filterPosByCategory(category) {
@@ -624,22 +617,29 @@ function filterPosProducts() {
   const grid = document.getElementById('posProductsGrid');
   
   const filtered = allData.products.filter(p => {
-    const matchesSearch = p.name.toLowerCase().includes(search) || (p.category && p.category.toLowerCase().includes(search));
+    const matchesSearch = [p.name, p.category, p.genericName, p.sku, p.barcode]
+      .some(text => (text || '').toLowerCase().includes(search));
     const matchesCategory = currentPosCategory === 'all' || p.category === currentPosCategory;
     return matchesSearch && matchesCategory;
   });
 
+  if (filtered.length === 0) {
+    grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; padding: 40px; color: #888;">No products found</div>';
+    return;
+  }
+
   grid.innerHTML = filtered.map(p => {
-    const isOutOfStock = p.stock <= 0;
-    const isLowStock = p.stock > 0 && p.stock <= p.minStock;
+    const isOutOfStock = p.sellable <= 0;
+    const isLowStock = p.sellable > 0 && p.sellable <= p.minStock;
     return `
       <div class="pos-item ${isOutOfStock ? 'out-of-stock' : ''} ${isLowStock ? 'low-stock-warning' : ''}" 
            onclick="addToCart('${p.id}')">
         <div class="pos-item-name">${esc(p.name)}</div>
+        ${medicineInfo(p)}
         <div class="pos-item-price">₹${p.price.toFixed(2)}</div>
         <div style="font-size: 11px; color: #666; margin-bottom: 4px;">Unit: ${esc(p.unit || 'Pieces')}</div>
         <div class="pos-item-stock">
-          ${isOutOfStock ? 'Out of stock' : `${esc(p.stock)} in stock`}
+          ${isOutOfStock ? (p.stock > 0 ? 'Expired' : 'Out of stock') : `${esc(p.sellable)} in stock`}
         </div>
       </div>
     `;
@@ -652,7 +652,7 @@ function addToCart(productId) {
     showError('Product not found');
     return;
   }
-  const { name, price, stock } = product;
+  const { name, price, sellable: stock } = product;
   const unit = product.unit || 'Pieces';
 
   if (stock <= 0) {
@@ -673,6 +673,7 @@ function addToCart(productId) {
     posCart.push({ productId, name, price, quantity: Math.min(1, stock), unit });
   }
   updatePOSCart();
+  playOnce(document.getElementById('posTotal'), 'bump');
 }
 
 async function startBarcodeScanForSKU(inputId) {
@@ -876,6 +877,7 @@ function applyDefaultTaxToPOS() {
 }
 
 function updatePOSCart() {
+  updatePOSExtras();
   const itemsDiv = document.getElementById('posCartItems');
   const discountInput = document.getElementById('posDiscount');
   const discountPercent = parseFloat(discountInput.value) || 0;
@@ -965,7 +967,7 @@ function updateCartItemQuantity(idx, val) {
   
   const item = posCart[idx];
   const product = allData.products.find(p => p.id === item.productId);
-  if (product && quantity > product.stock) {
+  if (product && quantity > product.sellable) {
     showError('Insufficient stock');
     updatePOSCart();
     return;
@@ -983,6 +985,10 @@ function removeFromCart(idx) {
 function clearPOSCart() {
   posCart = [];
   document.getElementById('posDiscount').value = 0;
+  document.getElementById('posPaymentMethod').value = 'Cash';
+  document.getElementById('posReceived').value = 0;
+  document.getElementById('posDoctor').value = '';
+  document.getElementById('posPatient').value = '';
   updatePOSCart();
 }
 
@@ -1008,6 +1014,11 @@ async function completePOSSale() {
   const discountPercent = parseFloat(document.getElementById('posDiscount').value) || 0;
   const taxPercent = parseFloat(document.getElementById('posTax').value) || 0;
 
+  if (paymentMethod === 'Udhaar' && !customerId) {
+    showError('Select a customer to sell on udhaar');
+    return;
+  }
+
   posSaleInProgress = true;
   try {
     const response = await apiFetch(`${API_URL}/pos/sale`, {
@@ -1023,7 +1034,10 @@ async function completePOSSale() {
         })),
         paymentMethod,
         discountPercent,
-        taxPercent
+        taxPercent,
+        initialPayment: paymentMethod === 'Udhaar' ? parseFloat(document.getElementById('posReceived').value) || 0 : undefined,
+        doctorName: document.getElementById('posDoctor').value,
+        patientName: document.getElementById('posPatient').value
       })
     });
     
@@ -1182,6 +1196,8 @@ function prepareCreateInvoicePage() {
     document.getElementById('invoiceTax').value = allData.settings?.taxRate || 0;
     document.getElementById('invoiceInitialPayment').value = 0;
     document.getElementById('invoiceNotes').value = '';
+    document.getElementById('invoiceDoctor').value = '';
+    document.getElementById('invoicePatient').value = '';
     document.getElementById('customerDetails').style.display = 'none';
     
     addInvoiceItem(); // Add the first item row
@@ -1249,7 +1265,8 @@ function handleProductSearch(input) {
     const filtered = allData.products.filter(p => 
         p.name.toLowerCase().includes(query) || 
         (p.category && p.category.toLowerCase().includes(query)) ||
-        (p.sku && p.sku.toLowerCase().includes(query))
+        (p.sku && p.sku.toLowerCase().includes(query)) ||
+        (p.genericName && p.genericName.toLowerCase().includes(query))
     );
 
     if (filtered.length > 0) {
@@ -1257,7 +1274,7 @@ function handleProductSearch(input) {
             <div class="product-result-item" onclick="selectProductFromSearch(this, '${p.id}')">
                 <div>
                     <div class="p-name">${esc(p.name)}</div>
-                    <div class="p-meta">${esc(p.category || 'No Category')} | Stock: ${esc(p.stock)}</div>
+                    <div class="p-meta">${esc(p.category || 'No Category')} | Stock: ${esc(p.sellable)}</div>
                 </div>
                 <div class="p-price">₹${p.price.toFixed(2)}</div>
             </div>
@@ -1380,7 +1397,9 @@ async function saveCreatedInvoice() {
         discountPercent: discount,
         taxPercent: taxPercent,
         items,
-        initialPayment
+        initialPayment,
+        doctorName: document.getElementById('invoiceDoctor').value,
+        patientName: document.getElementById('invoicePatient').value
     };
 
     try {
@@ -1400,7 +1419,13 @@ async function saveCreatedInvoice() {
 }
 
 // ============ INVENTORY ============
-function showStockMovementModal() {
+function showStockMovementModal(productId = '') {
+  document.getElementById('stockProduct').value = productId;
+  ['stockQuantity', 'stockReason', 'stockBatchNo', 'stockExpiry'].forEach(id => {
+    document.getElementById(id).value = '';
+  });
+  document.getElementById('stockType').value = 'in';
+  updateStockBatchFields();
   openModal('stockModal');
 }
 
@@ -1415,7 +1440,9 @@ async function saveStockMovement() {
     productId,
     type: document.getElementById('stockType').value,
     quantity: qty,
-    reason: document.getElementById('stockReason').value
+    reason: document.getElementById('stockReason').value,
+    batchNo: document.getElementById('stockBatchNo').value,
+    expiryDate: document.getElementById('stockExpiry').value
   };
 
   try {
@@ -1494,14 +1521,13 @@ function loadInventoryPage() {
 }
 
 function editStockFor(productId) {
-  document.getElementById('stockProduct').value = productId;
-  openModal('stockModal');
+  showStockMovementModal(productId);
 }
 
 // ============ INVOICES ============
 // Nothing left to pay
 function isSettled(invoice) {
-  return invoice.status === 'Paid' || invoice.status === 'Returned';
+  return invoice.dueAmount <= 0;
 }
 
 function loadInvoicesPage() {
@@ -1524,10 +1550,8 @@ function loadInvoicesPage() {
   tbody.innerHTML = filteredInvoices.map(inv => {
     const date = parseDbDate(inv.invoiceDate || inv.createdAt).toLocaleDateString();
     
-    // Calculate paid amount from payments
-    const payments = allData.payments.filter(p => p.invoiceId === inv.id);
-    const paidAmount = inv.status === 'Paid' ? (inv.total || 0) : payments.reduce((sum, p) => sum + (p.amount || 0), 0);
-    const balance = isSettled(inv) ? 0 : (inv.total || 0) - paidAmount;
+    const paidAmount = inv.paidAmount;
+    const balance = inv.dueAmount;
 
     const statusBadges = {
       'Draft': 'badge-info',
@@ -1538,21 +1562,19 @@ function loadInvoicesPage() {
       'Returned': 'badge-danger'
     };
     
-    let status = inv.status;
-    if (status === 'Returned') { /* keep */ }
-    else if (paidAmount >= (inv.total || 0) && inv.total > 0) status = 'Paid';
-    else if (paidAmount > 0) status = 'Partial';
+    const status = inv.status;
 
     return `
       <tr>
         <td>${esc(inv.invoiceNo)}</td>
         <td>${esc(inv.customerName || 'Walk-in Customer')}</td>
         <td>${date}</td>
-        <td>₹${(inv.total || 0).toFixed(2)}</td>
+        <td>₹${(inv.total || 0).toFixed(2)}${inv.returnedAmount > 0 ? `<div class="sub-line">Returned ₹${inv.returnedAmount.toFixed(2)}</div>` : ''}</td>
         <td style="color: #27ae60; font-weight: 600;">₹${paidAmount.toFixed(2)}</td>
         <td style="color: ${balance > 0 ? '#e74c3c' : '#27ae60'}; font-weight: 600;">₹${balance.toFixed(2)}</td>
         <td><span class="badge ${statusBadges[status] || 'badge-info'}">${esc(status)}</span></td>
-        <td><button class="btn-secondary btn-small" onclick="viewInvoice('${inv.id}')">View</button></td>
+        <td><button class="btn-secondary btn-small" onclick="viewInvoice('${inv.id}')">View</button>
+          ${canReturn(inv) ? `<button class="btn-secondary btn-small" onclick="showReturnModal('${inv.id}')">Return</button>` : ''}</td>
       </tr>
     `;
   }).join('');
@@ -1567,7 +1589,7 @@ function showAddPaymentModal() {
     .forEach(inv => {
       const option = document.createElement('option');
       option.value = inv.id;
-      option.textContent = `${inv.invoiceNo} - ${inv.customerName || 'Walk-in Customer'} (₹${inv.total})`;
+      option.textContent = `${inv.invoiceNo} - ${inv.customerName || 'Walk-in Customer'} (₹${inv.dueAmount.toFixed(2)} due)`;
       select.appendChild(option);
     });
   openModal('paymentModal');
@@ -1596,19 +1618,8 @@ async function savePayment() {
     });
     
     if (!response.ok) throw new Error('Payment failed');
-    const result = await response.json();
-
-    // Update local data to reflect changes
-    const invoice = allData.invoices.find(i => i.id === invoiceId);
-    if (invoice) {
-      invoice.status = result.invoiceStatus;
-    }
-    allData.payments.push(result.payment);
-
     closeModal('paymentModal');
-    loadInvoicesPage(); // Refresh invoice list
-    loadPaymentsPage(); // Refresh payment list
-    loadDashboard(); // Refresh dashboard stats
+    await loadAllData();
     showMessage('✓ Payment recorded successfully');
 
   } catch (error) {
@@ -1638,10 +1649,7 @@ function loadPaymentsPage() {
     const invoice = allData.invoices.find(i => i.id === pay.invoiceId);
     const date = parseDbDate(pay.createdAt).toLocaleDateString();
     
-    // Calculate current balance for this invoice
-    const invPayments = allData.payments.filter(p => p.invoiceId === pay.invoiceId);
-    const totalPaid = invPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
-    const balance = !invoice || isSettled(invoice) ? 0 : (invoice?.total || 0) - totalPaid;
+    const balance = invoice?.dueAmount || 0;
 
     return `
       <tr>
@@ -2309,23 +2317,18 @@ async function loadDashboard() {
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
     const last30dInvoices = allData.invoices.filter(i =>
-      i.status === 'Paid' && parseDbDate(i.invoiceDate || i.createdAt) > thirtyDaysAgo);
-    const revenue30d = last30dInvoices.reduce((sum, i) => sum + (i.total || 0), 0);
+      i.status === 'Paid' && i.kind === 'sale' && parseDbDate(i.invoiceDate || i.createdAt) > thirtyDaysAgo);
+    const revenue30d = last30dInvoices.reduce((sum, i) => sum + (i.total || 0) - (i.returnedAmount || 0), 0);
     const salesCount30d = last30dInvoices.length || 0;
 
-    // Profit from product sales: (sell price - cost price) * quantity, less the bill's discount
+    // Profit from sales: price less discount and returns, minus the cost of goods that
+    // did not come back to stock. Tax is not profit.
     let profitFromSales = 0;
     last30dInvoices.forEach(invoice => {
-      const items = invoice.items || [];
-      profitFromSales -= invoice.discount || 0;
-      items.forEach(item => {
-        const costPrice = item.cost || 0;
-        const sellPrice = item.price || 0;
-        const quantity = item.quantity || 0;
-        
-        // Calculate profit for this item: (sell price - cost price) * quantity
-        const itemProfit = (sellPrice - costPrice) * quantity;
-        profitFromSales += itemProfit;
+      const kept = invoice.total > 0 ? 1 - (invoice.returnedAmount || 0) / invoice.total : 1;
+      profitFromSales += (invoice.subtotal - (invoice.discount || 0)) * kept;
+      invoice.items.forEach(item => {
+        profitFromSales -= (item.cost || 0) * (item.quantity - (item.restockedQty || 0));
       });
     });
 
@@ -2336,7 +2339,8 @@ async function loadDashboard() {
     // Total profit = profit from sales - expenses
     const profit30d = profitFromSales - totalExpenses30d;
 
-    document.getElementById('dashInvoices').textContent = allData.invoices.length;
+    document.getElementById('dashInvoices').textContent = allData.invoices.filter(i => i.kind === 'sale').length;
+    document.getElementById('dashUdhaar').textContent = `₹${allData.invoices.reduce((sum, i) => sum + (i.customerId ? i.dueAmount : 0), 0).toFixed(2)}`;
     document.getElementById('dashRevenue').textContent = `₹${revenue30d.toFixed(2)}`;
     document.getElementById('dashSalesCount').textContent = salesCount30d;
     document.getElementById('dashProducts').textContent = stats.totalProducts || 0;
@@ -2566,6 +2570,12 @@ function loadSettingsPage() {
   document.getElementById('taxRate').value = s.taxRate ?? 0;
   document.getElementById('gstNumber').value = s.gstNumber || '';
   
+  document.getElementById('drugLicenseNo').value = s.drugLicenseNo || '';
+  document.querySelectorAll('input[name="shopType"]').forEach(input => {
+    input.checked = input.value === (s.shopType || 'general');
+  });
+  applyShopType(s.shopType);
+
   // Other Settings
   document.getElementById('currencySymbol').value = s.currency || '₹';
   document.getElementById('dateFormat').value = s.dateFormat || 'DD/MM/YYYY';
@@ -2845,6 +2855,8 @@ async function saveSettings() {
     businessAddress: document.getElementById('businessAddress').value,
     invoicePrefix: document.getElementById('invoicePrefix').value,
     logo: logoBase64,
+    shopType: document.querySelector('input[name="shopType"]:checked')?.value || 'general',
+    drugLicenseNo: document.getElementById('drugLicenseNo').value,
     currency: document.getElementById('currencySymbol').value,
     taxRate: parseFloat(document.getElementById('taxRate').value) || 0,
     taxName: document.getElementById('taxName').value || 'Tax',
@@ -3001,7 +3013,7 @@ function populateSelects() {
     allData.invoices.filter(inv => !isSettled(inv)).forEach(inv => {
       const opt = document.createElement('option');
       opt.value = inv.id;
-      opt.textContent = `${inv.invoiceNo} - ${inv.customerName || 'Walk-in Customer'} (₹${inv.total})`;
+      opt.textContent = `${inv.invoiceNo} - ${inv.customerName || 'Walk-in Customer'} (₹${inv.dueAmount.toFixed(2)} due)`;
       paySelect.appendChild(opt);
     });
   }
@@ -3034,6 +3046,7 @@ function editProduct(productId) {
   document.getElementById('editProductMinStock').value = product.minStock;
   document.getElementById('editProductSKU').value = product.sku || '';
   
+  fillMedicineFields('editProduct', product);
   openModal('editProductModal');
 }
 
@@ -3050,7 +3063,8 @@ async function updateProduct() {
     cost: parseFloat(document.getElementById('editProductCost').value) || 0,
     stock: parseFloat(document.getElementById('editProductStock').value) || 0,
     minStock: parseFloat(document.getElementById('editProductMinStock').value) || 10,
-    sku: document.getElementById('editProductSKU').value
+    sku: document.getElementById('editProductSKU').value,
+    ...readMedicineFields('editProduct')
   };
 
   try {
@@ -3246,11 +3260,6 @@ function viewInvoice(invoiceId) {
     return;
   }
   
-  // Calculate paid amount from allData.payments
-  const payments = allData.payments.filter(p => p.invoiceId === invoiceId);
-  const paidAmount = invoice.status === 'Paid' ? (invoice.total || 0) : payments.reduce((sum, p) => sum + (p.amount || 0), 0);
-  const balance = isSettled(invoice) ? 0 : (invoice.total || 0) - paidAmount;
-
   // Prepare data for showInvoicePreview
   const previewData = {
     ...invoice,
@@ -3258,9 +3267,7 @@ function viewInvoice(invoiceId) {
     discountPercent: invoice.discountPercent || (invoice.subtotal > 0 ? (invoice.discount / invoice.subtotal) * 100 : 0),
     taxRate: invoice.taxRate || invoice.taxPercent || 0,
     taxAmount: invoice.taxAmount || 0,
-    paymentMethod: invoice.paymentMethod || 'Paid',
-    paidAmount: paidAmount,
-    balance: balance
+    paymentMethod: invoice.paymentMethod || 'Paid'
   };
   
   showInvoicePreview(previewData);
@@ -3283,7 +3290,7 @@ function showInvoicePreview(saleData) {
     const unit = item.unit || (allData.products.find(p => p.id === item.productId)?.unit) || 'Pieces';
     itemsHtml += `
       <tr>
-        <td style="padding: 8px;">${esc(item.description || item.name)}</td>
+        <td style="padding: 8px;">${esc(item.description || item.name)}${batchLine(item)}${item.returnedQty > 0 ? `<div style="color: #c0392b;">Returned: ${esc(item.returnedQty)}</div>` : ''}</td>
         <td style="padding: 8px; text-align: center;">${esc(item.quantity)} ${esc(unit)}</td>
         <td style="padding: 8px; text-align: right;">${esc(currency)}${item.price.toFixed(2)}</td>
         <td style="padding: 8px; text-align: right;">${esc(currency)}${amount.toFixed(2)}</td>
@@ -3299,8 +3306,9 @@ function showInvoicePreview(saleData) {
   const taxAmount = saleData.taxAmount !== undefined ? Number(saleData.taxAmount) : taxableAmount * (taxRate / 100);
   const total = saleData.total !== undefined ? Number(saleData.total) : taxableAmount + taxAmount;
   
-  const paidAmount = saleData.status === 'Paid' ? total : (saleData.paidAmount || 0);
-  const balance = saleData.status === 'Paid' ? 0 : (saleData.balance !== undefined ? saleData.balance : total - paidAmount);
+  const paidAmount = saleData.paidAmount || 0;
+  const returnedAmount = saleData.returnedAmount || 0;
+  const balance = saleData.dueAmount !== undefined ? saleData.dueAmount : total - paidAmount;
 
   // Print the invoice's own date. Date-only invoices have no time to show.
   const invoiceDate = saleData.invoiceDate || new Date().toISOString();
@@ -3318,6 +3326,7 @@ function showInvoicePreview(saleData) {
           ${esc(allData.settings.businessAddress || 'Your Business Address')}<br>
           Ph: ${esc(allData.settings.businessPhone || 'Your Phone')} | ${esc(allData.settings.businessEmail || 'Your Email')}
           ${allData.settings.gstNumber ? `<br>GST No: ${esc(allData.settings.gstNumber)}` : ''}
+          ${isMedical() && allData.settings.drugLicenseNo ? `<br>D.L. No: ${esc(allData.settings.drugLicenseNo)}` : ''}
         </div>
         <div style="margin-top: 10px; font-size: 14px; font-weight: bold; color: #3bb89e;">INVOICE</div>
       </div>
@@ -3334,6 +3343,8 @@ function showInvoicePreview(saleData) {
         <div style="font-size: 13px; font-weight: bold; color: #333;">${esc(customerName)}</div>
         ${customer?.phone ? `<div>Ph: ${esc(customer.phone)}</div>` : ''}
         ${customer?.city ? `<div>City: ${esc(customer.city)}</div>` : ''}
+        ${saleData.patientName ? `<div>Patient: ${esc(saleData.patientName)}</div>` : ''}
+        ${saleData.doctorName ? `<div>Doctor: ${esc(saleData.doctorName)}</div>` : ''}
       </div>
       <div style="text-align: right;">
         <div>Invoice No: <strong>${esc(invoiceNo)}</strong></div>
@@ -3379,6 +3390,12 @@ function showInvoicePreview(saleData) {
           <span>${esc(currency)}${total.toFixed(2)}</span>
         </div>
         
+        ${returnedAmount > 0 ? `
+        <div style="display: flex; justify-content: space-between; margin-bottom: 10px; color: #c0392b;">
+          <span>Returned:</span>
+          <span>-${esc(currency)}${returnedAmount.toFixed(2)}</span>
+        </div>
+        ` : ''}
         <div style="background: #f0faf7; padding: 10px; border-radius: 6px;">
           <div style="display: flex; justify-content: space-between; color: #27ae60; font-weight: 700; margin-bottom: 5px;">
             <span>Amount Paid:</span>

@@ -18,7 +18,7 @@ import socketserver
 import time
 import sqlite3
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import uuid
 
 from flask import current_app, g, render_template
@@ -88,6 +88,8 @@ PAGE_ROUTES = {
     'create': '/create',
     'reports': '/reports',
     'settings': '/settings',
+    'khata': '/khata',
+    'returns': '/returns',
 }
 
 LOGO_PATTERN = re.compile(r'data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*')
@@ -214,6 +216,14 @@ def create_app():
     def settings_page():
         return render_frontend('settings')
 
+    @app.route("/khata")
+    def khata_page():
+        return render_frontend('khata')
+
+    @app.route("/returns")
+    def returns_page():
+        return render_frontend('returns')
+
     # ==================== SETTINGS ====================
     @app.route('/api/settings', methods=['GET'])
     def get_settings():
@@ -232,6 +242,8 @@ def create_app():
         logo = data.get('logo') or ''
         if logo and (not LOGO_PATTERN.fullmatch(logo) or len(logo) > MAX_LOGO_LENGTH):
             raise BusinessError('Logo must be a PNG, JPG, GIF or WebP image under 2 MB')
+        if data.get('shopType', 'general') not in ('general', 'medical'):
+            raise BusinessError('Unknown shop type')
         tax_rate = float(sales.number(data.get('taxRate') or 0, 'Tax rate', maximum=100))
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -240,6 +252,7 @@ def create_app():
             businessName = ?, businessEmail = ?, businessPhone = ?,
             businessAddress = ?, invoicePrefix = ?, currency = ?, logo = ?,
             taxRate = ?, taxName = ?, gstNumber = ?,
+            shopType = COALESCE(?, shopType), drugLicenseNo = COALESCE(?, drugLicenseNo),
             enableLoyalty = ?, enableSubscriptions = ?, enableExpenses = ?,
             updatedAt = CURRENT_TIMESTAMP
             WHERE id = 1
@@ -254,6 +267,8 @@ def create_app():
             tax_rate,
             data.get('taxName', 'Tax'),
             data.get('gstNumber', ''),
+            data.get('shopType'),
+            data.get('drugLicenseNo'),
             data.get('enableLoyalty', 1),
             data.get('enableSubscriptions', 1),
             data.get('enableExpenses', 1)
@@ -492,7 +507,16 @@ def create_app():
     def get_products():
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM Products WHERE isActive = 1 ORDER BY name')
+        # sellable leaves out expired batches
+        cursor.execute('''
+            SELECT p.*, ROUND(p.stock - COALESCE(b.expired, 0), 3) as sellable, b.nearestExpiry
+            FROM Products p LEFT JOIN (
+                SELECT productId, MIN(expiryDate) as nearestExpiry,
+                       SUM(CASE WHEN expiryDate < ? THEN quantity ELSE 0 END) as expired
+                FROM ProductBatches WHERE quantity > 0 GROUP BY productId
+            ) b ON b.productId = p.id
+            WHERE p.isActive = 1 ORDER BY p.name
+        ''', (date.today().isoformat(),))
         products = rows_to_list(cursor.fetchall())
         conn.close()
         return jsonify(products)
@@ -542,26 +566,21 @@ def create_app():
         if not barcode:
             barcode = sku # Use SKU as barcode for simplicity
 
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        try:
-            cursor.execute('''
-                INSERT INTO Products (id, name, category, unit, price, cost, stock, minStock, sku, barcode)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (product_id, name, data.get('category'), data.get('unit', 'Pieces'),
-                  price, cost, stock, min_stock, sku, barcode))
-            conn.commit()
-        except sqlite3.IntegrityError as e:
-            conn.close()
-            if 'sku' in str(e).lower():
-                return jsonify({'success': False, 'error': 'SKU already exists'}), 400
-            elif 'barcode' in str(e).lower():
-                return jsonify({'success': False, 'error': 'Barcode already exists'}), 400
-            else:
-                return jsonify({'success': False, 'error': 'Product data conflict'}), 400
-        cursor.execute('SELECT * FROM Products WHERE id = ?', (product_id,))
-        product = row_to_dict(cursor.fetchone())
-        conn.close()
+        with sales.transaction() as cursor:
+            try:
+                cursor.execute('''
+                    INSERT INTO Products (id, name, category, unit, price, cost, stock, minStock, sku, barcode,
+                                          genericName, manufacturer, rack, prescriptionRequired)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (product_id, name, data.get('category'), data.get('unit', 'Pieces'),
+                      price, cost, stock, min_stock, sku, barcode,
+                      data.get('genericName'), data.get('manufacturer'), data.get('rack'),
+                      int(bool(data.get('prescriptionRequired')))))
+            except sqlite3.IntegrityError:
+                raise BusinessError('SKU or barcode already exists')
+            if stock > 0:
+                sales.add_to_batch(cursor, product_id, data.get('batchNo'), data.get('expiryDate'), stock)
+            product = row_to_dict(cursor.execute('SELECT * FROM Products WHERE id = ?', (product_id,)).fetchone())
         return jsonify({'success': True, 'product': product})
 
     @app.route('/api/products/<product_id>', methods=['PUT'])
@@ -578,13 +597,17 @@ def create_app():
             try:
                 cursor.execute('''
                     UPDATE Products SET
-                    name = ?, category = ?, unit = ?, price = ?, cost = ?, stock = ?, minStock = ?,
-                    sku = ?, barcode = ?, updatedAt = CURRENT_TIMESTAMP
+                    name = ?, category = ?, unit = ?, price = ?, cost = ?, minStock = ?,
+                    sku = ?, barcode = ?, genericName = ?, manufacturer = ?, rack = ?,
+                    prescriptionRequired = ?, updatedAt = CURRENT_TIMESTAMP
                     WHERE id = ?
-                ''', (name, data.get('category'), data.get('unit'), price, cost, stock, min_stock,
-                      sku, barcode, product_id))
+                ''', (name, data.get('category'), data.get('unit'), price, cost, min_stock, sku, barcode,
+                      data.get('genericName', old['genericName']), data.get('manufacturer', old['manufacturer']),
+                      data.get('rack', old['rack']),
+                      int(bool(data.get('prescriptionRequired', old['prescriptionRequired']))), product_id))
             except sqlite3.IntegrityError:
                 raise BusinessError('SKU or barcode already exists')
+            sales.set_stock_total(cursor, product_id, sales.number(data.get('stock') or 0, 'Stock'))
             product = row_to_dict(cursor.execute('SELECT * FROM Products WHERE id = ?', (product_id,)).fetchone())
         return jsonify({'success': True, 'product': product})
 
@@ -593,6 +616,21 @@ def create_app():
         with sales.transaction() as cursor:
             sales.delete_record(cursor, 'Products', product_id)
         return jsonify({'success': True})
+
+    @app.route('/api/batches', methods=['GET'])
+    def get_batches():
+        """Batches in stock, the one that expires first on top."""
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT b.*, p.name as productName, p.unit, p.rack
+            FROM ProductBatches b JOIN Products p ON b.productId = p.id
+            WHERE b.quantity > 0 AND p.isActive = 1
+            ORDER BY b.expiryDate IS NULL, b.expiryDate, p.name
+        ''')
+        batches = rows_to_list(cursor.fetchall())
+        conn.close()
+        return jsonify(batches)
 
     @app.route('/api/barcode/<path:barcode_str>', methods=['GET'])
     def generate_barcode_image(barcode_str):
@@ -843,7 +881,8 @@ def create_app():
         """Invoices with their items and customer name, newest first."""
         where, params = ('WHERE i.id = ?', (invoice_id,)) if invoice_id else ('', ())
         cursor.execute(f'''
-            SELECT i.*, c.name as customerName
+            SELECT i.*, c.name as customerName,
+                   COALESCE((SELECT SUM(amount) FROM Payments WHERE invoiceId = i.id), 0) as paidAmount
             FROM Invoices i
             LEFT JOIN Customers c ON i.customerId = c.id
             {where}
@@ -853,8 +892,13 @@ def create_app():
         by_id = {invoice['id']: invoice for invoice in invoices}
         for invoice in invoices:
             invoice['items'] = []
+            net = invoice['total'] - (invoice['returnedAmount'] or 0)
+            settled = invoice['status'] in ('Paid', 'Returned')
+            invoice['paidAmount'] = round(net if settled else invoice['paidAmount'], 2)
+            invoice['dueAmount'] = round(net - invoice['paidAmount'], 2)
         cursor.execute(f'''
-            SELECT ii.id, ii.invoiceId, ii.productId, ii.description, ii.quantity, ii.price, ii.cost
+            SELECT ii.id, ii.invoiceId, ii.productId, ii.description, ii.quantity, ii.price, ii.cost,
+                   ii.batchNo, ii.expiryDate, ii.returnedQty, ii.restockedQty
             FROM InvoiceItems ii {where.replace('i.id', 'ii.invoiceId')}
             ORDER BY ii.id
         ''', params)
@@ -876,9 +920,9 @@ def create_app():
         cursor = conn.cursor()
         try:
             cursor.execute("""
-                SELECT strftime('%m', invoiceDate) as month, SUM(total) as revenue
+                SELECT strftime('%m', invoiceDate) as month, SUM(total - COALESCE(returnedAmount, 0)) as revenue
                 FROM Invoices
-                WHERE status = 'Paid' AND strftime('%Y', invoiceDate) = strftime('%Y', 'now')
+                WHERE status = 'Paid' AND kind = 'sale' AND strftime('%Y', invoiceDate) = strftime('%Y', 'now')
                 GROUP BY month
             """)
             rows = cursor.fetchall()
@@ -908,17 +952,58 @@ def create_app():
         with sales.transaction() as cursor:
             invoice_id = sales.create_sale(cursor, request.get_json(), pos=True)
             invoice = fetch_invoices(cursor, invoice_id)[0]
-        invoice['paidAmount'] = invoice['total']
-        invoice['balance'] = 0.0
         return jsonify(invoice)
+
+    # ==================== UDHAAR KHATA ====================
+    @app.route('/api/khata', methods=['GET'])
+    def get_khata():
+        conn = get_db_connection()
+        try:
+            return jsonify(sales.khata_summary(conn.cursor()))
+        finally:
+            conn.close()
+
+    @app.route('/api/khata/<customer_id>', methods=['GET'])
+    def get_khata_ledger(customer_id):
+        conn = get_db_connection()
+        try:
+            return jsonify(sales.khata_ledger(conn.cursor(), customer_id))
+        finally:
+            conn.close()
+
+    @app.route('/api/khata/<customer_id>/payments', methods=['POST'])
+    def receive_khata_payment(customer_id):
+        with sales.transaction() as cursor:
+            due = sales.receive_khata_payment(cursor, customer_id, request.get_json())
+        return jsonify({'success': True, 'due': float(due)})
+
+    @app.route('/api/old-dues', methods=['POST'])
+    def add_old_due():
+        with sales.transaction() as cursor:
+            invoice_id = sales.add_old_due(cursor, request.get_json())
+        return jsonify({'success': True, 'invoiceId': invoice_id})
 
     # ==================== RETURNS & REFUNDS ====================
     @app.route('/api/returns', methods=['GET'])
     def get_returns():
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM Returns ORDER BY returnDate DESC')
+        cursor.execute('''
+            SELECT r.*, i.invoiceNo, c.name as customerName
+            FROM Returns r JOIN Invoices i ON r.invoiceId = i.id
+            LEFT JOIN Customers c ON i.customerId = c.id
+            ORDER BY r.returnDate DESC, r.rowid DESC
+        ''')
         returns = rows_to_list(cursor.fetchall())
+        by_id = {ret['id']: ret for ret in returns}
+        for ret in returns:
+            ret['items'] = []
+        cursor.execute('''
+            SELECT ri.returnId, ri.quantity, ri.restocked, p.name
+            FROM ReturnItems ri JOIN Products p ON ri.productId = p.id
+        ''')
+        for item in rows_to_list(cursor.fetchall()):
+            by_id[item.pop('returnId')]['items'].append(item)
         conn.close()
         return jsonify(returns)
 
@@ -1400,9 +1485,9 @@ def create_app():
 
         # Revenue by location
         cursor.execute('''
-            SELECT l.name, COALESCE(SUM(i.total), 0) as revenue
+            SELECT l.name, COALESCE(SUM(i.total - COALESCE(i.returnedAmount, 0)), 0) as revenue
             FROM Locations l
-            LEFT JOIN Invoices i ON l.id = i.locationId AND i.invoiceDate > ? AND i.status = 'Paid'
+            LEFT JOIN Invoices i ON l.id = i.locationId AND i.invoiceDate > ? AND i.status = 'Paid' AND i.kind = 'sale'
             GROUP BY l.id
         ''', (thirty_days_ago,))
         revenue_by_location = {row['name']: float(row['revenue']) for row in cursor.fetchall()}
@@ -1464,7 +1549,7 @@ def create_app():
         cursor = conn.cursor()
         
         # Total revenue
-        cursor.execute("SELECT COALESCE(SUM(total), 0) as revenue FROM Invoices WHERE status = 'Paid'")
+        cursor.execute("SELECT COALESCE(SUM(total - COALESCE(returnedAmount, 0)), 0) as revenue FROM Invoices WHERE status = 'Paid' AND kind = 'sale'")
         revenue = cursor.fetchone()['revenue']
         
         # Total customers
@@ -1518,16 +1603,16 @@ def create_app():
         # Total sales today
         today = datetime.now().date().isoformat()
         cursor.execute('''
-            SELECT COALESCE(SUM(total), 0) as sales 
+            SELECT COALESCE(SUM(total - COALESCE(returnedAmount, 0)), 0) as sales 
             FROM Invoices 
-            WHERE DATE(invoiceDate) = ? AND status != 'Returned'
+            WHERE DATE(invoiceDate) = ? AND kind = 'sale'
         ''', (today,))
         sales_today = float(cursor.fetchone()['sales'] or 0)
         
         # Total invoices today
         cursor.execute('''
             SELECT COUNT(*) as count FROM Invoices 
-            WHERE DATE(invoiceDate) = ?
+            WHERE DATE(invoiceDate) = ? AND kind = 'sale'
         ''', (today,))
         invoices_today = cursor.fetchone()['count']
         
@@ -1555,22 +1640,23 @@ def create_app():
         cursor = conn.cursor()
         
         # Total revenue
-        cursor.execute("SELECT COALESCE(SUM(total), 0) as revenue FROM Invoices WHERE status = 'Paid'")
+        cursor.execute("SELECT COALESCE(SUM(total - COALESCE(returnedAmount, 0)), 0) as revenue FROM Invoices WHERE status = 'Paid' AND kind = 'sale'")
         total_revenue = float(cursor.fetchone()['revenue'] or 0)
         
         # Revenue by status
         cursor.execute('''
-            SELECT status, COALESCE(SUM(total), 0) as revenue
+            SELECT status, COALESCE(SUM(total - COALESCE(returnedAmount, 0)), 0) as revenue
             FROM Invoices
+            WHERE kind = 'sale'
             GROUP BY status
         ''')
         revenue_by_status = {row['status']: float(row['revenue']) for row in cursor.fetchall()}
         
         # Revenue by month
         cursor.execute('''
-            SELECT strftime('%Y-%m', invoiceDate) as month, COALESCE(SUM(total), 0) as revenue
+            SELECT strftime('%Y-%m', invoiceDate) as month, COALESCE(SUM(total - COALESCE(returnedAmount, 0)), 0) as revenue
             FROM Invoices
-            WHERE status = 'Paid'
+            WHERE status = 'Paid' AND kind = 'sale'
             GROUP BY strftime('%Y-%m', invoiceDate)
             ORDER BY month DESC
             LIMIT 12
@@ -1579,7 +1665,8 @@ def create_app():
         
         # Top products
         cursor.execute('''
-            SELECT p.name, SUM(ii.quantity) as quantity, SUM(ii.quantity * ii.price) as revenue
+            SELECT p.name, SUM(ii.quantity - COALESCE(ii.returnedQty, 0)) as quantity,
+                   SUM((ii.quantity - COALESCE(ii.returnedQty, 0)) * ii.price) as revenue
             FROM InvoiceItems ii
             JOIN Products p ON ii.productId = p.id
             JOIN Invoices i ON ii.invoiceId = i.id

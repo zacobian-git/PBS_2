@@ -12,7 +12,7 @@
   <div class="grid-2" style="align-items: start;">
     <div class="card">
       <div class="filter-group" style="flex-wrap: wrap; margin-bottom: 16px;">
-        <input type="text" id="posSearch" class="search-box" placeholder="Search products..." oninput="filterPosProducts()">
+        <input type="text" id="posSearch" class="search-box" placeholder="Search name, salt, SKU..." oninput="filterPosProducts()">
         <div id="posCategoryFilters" style="display: flex; gap: 8px; flex-wrap: wrap;"></div>
       </div>
       <div id="posProductsGrid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px;">
@@ -43,12 +43,29 @@
 
       <div class="form-group">
         <label>Payment Method</label>
-        <select id="posPaymentMethod">
+        <select id="posPaymentMethod" onchange="updatePOSExtras()">
           <option value="Cash">Cash</option>
           <option value="UPI">UPI</option>
           <option value="Card">Card</option>
           <option value="Bank Transfer">Bank Transfer</option>
+          <option value="Udhaar">📒 Udhaar (pay later)</option>
         </select>
+      </div>
+
+      <div class="form-group reveal" id="posCreditFields">
+        <label>Cash received now (rest goes to khata)</label>
+        <input type="number" id="posReceived" value="0" min="0" step="0.01">
+      </div>
+
+      <div class="form-row reveal" id="posRxFields">
+        <div class="form-group">
+          <label>Doctor name *</label>
+          <input type="text" id="posDoctor" placeholder="Dr.">
+        </div>
+        <div class="form-group">
+          <label>Patient name</label>
+          <input type="text" id="posPatient" placeholder="Same as customer">
+        </div>
       </div>
 
       <div id="posCartItems" style="display: grid; gap: 10px; max-height: 360px; overflow-y: auto; margin-bottom: 18px;">
