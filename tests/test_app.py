@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from datetime import datetime
 from unittest import mock
 
@@ -361,7 +362,7 @@ class StoreTest(AppTest):
     def test_old_paid_bill_without_payment_entry(self):
         rice, ram = self.product(), self.customer()
         bill = self.sell(rice, 2, customerId=ram)
-        with sqlite3.connect(get_db_path()) as db:
+        with closing(sqlite3.connect(get_db_path())) as db, db:
             db.execute('DELETE FROM Payments')
         khata = self.ok('GET', f'/api/khata/{ram}')
         self.assertEqual((khata['due'], khata['entries'][-1]['balance']), (0, 0))
@@ -752,7 +753,7 @@ class BackupTest(AppTest):
         self.ok('POST', url, adminPassword=PASSWORD)
         self.assertEqual((self.stock(rice), len(self.ok('GET', '/api/invoices'))), (8, 1))
         saved = [f for f in os.listdir(os.environ['PBS_DATA_DIR']) if f.startswith('before-restore')]
-        with sqlite3.connect(os.path.join(os.environ['PBS_DATA_DIR'], saved[0])) as db:
+        with closing(sqlite3.connect(os.path.join(os.environ['PBS_DATA_DIR'], saved[0]))) as db:
             self.assertEqual(db.execute('SELECT stock FROM Products').fetchone()[0], 3)
 
     @unittest.skipUnless(os.environ.get('PBS_TEST_POSTGRES'), 'PBS_TEST_POSTGRES is not set')
